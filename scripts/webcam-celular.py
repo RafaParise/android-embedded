@@ -36,6 +36,9 @@ NOME = "Webcam Celular"
 ARQ = "Webcam_Celular"
 BRILHO_MINIMO_LANTERNA = 40  # no escuro total o sensor deu 18; com a lanterna, 132 (medido em 03/11)
 OBS_PADRAO = pathlib.Path(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe")
+# Linux (30/11/2026): o OBS e o Flatpak da Flathub; a configuracao fica dentro da pasta do Flatpak.
+NO_WINDOWS = os.name == "nt"
+OBS_FLATPAK = "com.obsproject.Studio"
 TAMANHOS_OK = {"1920x1080", "1440x1080", "1280x960", "1280x720", "960x720", "640x480"}  # 2560x1440 falhou no encoder do A12 em 03/11
 IP_TAILSCALE = "100.64.0.2"  # reserva: vale o IP que a Tailscale disser agora (ip_tailnet)
 # 23/11/2026 (pedido do Rafael: cabo, cabo de rede, Wi-Fi e dados moveis): o A12 no cabo de rede da porta DMZ do
@@ -51,7 +54,11 @@ class Erro(Exception):
 
 
 def pasta_obs():
-    return pathlib.Path(os.environ["APPDATA"]) / "obs-studio"
+    if NO_WINDOWS:
+        return pathlib.Path(os.environ["APPDATA"]) / "obs-studio"
+    flatpak = pathlib.Path.home() / ".var" / "app" / OBS_FLATPAK / "config" / "obs-studio"
+    return flatpak if flatpak.exists() or not (pathlib.Path.home() / ".config" / "obs-studio").exists() \
+        else pathlib.Path.home() / ".config" / "obs-studio"
 
 
 def args_scrcpy(serial="", frontal=False, tamanho="1280x720", fps=30, lanterna=False, tipo="cabo", fonte="camera", som=False):
@@ -87,7 +94,8 @@ def limpa_sentinela(base=None):
 
 
 def args_obs():
-    return [str(OBS_PADRAO), "--profile", NOME, "--collection", NOME, "--startvirtualcam", "--minimize-to-tray",
+    inicio = [str(OBS_PADRAO)] if NO_WINDOWS else ["flatpak", "run", OBS_FLATPAK]
+    return inicio + ["--profile", NOME, "--collection", NOME, "--startvirtualcam", "--minimize-to-tray",
             "--disable-updater", "--disable-shutdown-check"]
 
 
@@ -97,7 +105,11 @@ def colecao():
         "name": NOME, "current_scene": "Celular", "current_program_scene": "Celular", "scene_order": [{"name": "Celular"}],
         "sources": [
             {"id": "window_capture", "versioned_id": "window_capture", "name": "Janela scrcpy", "enabled": True,
-             "settings": {"window": f"{TITULO}:SDL_app:scrcpy.exe", "method": 2, "priority": 1, "cursor": False, "client_area": True}},
+             "settings": {"window": f"{TITULO}:SDL_app:scrcpy.exe", "method": 2, "priority": 1, "cursor": False, "client_area": True}}
+            if NO_WINDOWS else
+            # Linux (Wayland): a janela vem pelo PipeWire; o KDE pergunta UMA vez qual janela (a do scrcpy) e o OBS guarda
+            {"id": "pipewire-window-capture-source", "versioned_id": "pipewire-window-capture-source", "name": "Janela scrcpy",
+             "enabled": True, "settings": {"ShowCursor": False}},
             # som do celular (so com --som): o scrcpy toca no PC e o OBS pega so o audio DESSA janela, nada do resto do PC
             {"id": "wasapi_process_output_capture", "versioned_id": "wasapi_process_output_capture", "name": "Som do celular", "enabled": True,
              "settings": {"window": f"{TITULO}:SDL_app:scrcpy.exe", "priority": 2}},
@@ -122,9 +134,11 @@ def pasta_gravacoes():
 
 def perfil_ini(pasta=None):
     pasta = str(pasta or pasta_gravacoes()).replace("\\", "/")
+    # Linux (30/11/2026): sem o AMF o OBS parava em "Codificadores faltando" e a camera virtual nao ligava
+    codificador = "amd" if NO_WINDOWS else "x264"
     # Gravacao: MP4 hibrido (nao corrompe se o PC desligar no meio, OBS 30.2+), na placa AMD (AMF), mesma qualidade da live
     return ("[General]\nName=" + NOME + "\n\n[Output]\nMode=Simple\nFilenameFormatting=Celular %CCYY-%MM-%DD %hh-%mm-%ss\n\n"
-            "[SimpleOutput]\nFilePath=" + pasta + "\nRecFormat2=hybrid_mp4\nRecQuality=Stream\nStreamEncoder=amd\nVBitrate=4500\nABitrate=128\n\n"
+            "[SimpleOutput]\nFilePath=" + pasta + "\nRecFormat2=hybrid_mp4\nRecQuality=Stream\nStreamEncoder=" + codificador + "\nVBitrate=4500\nABitrate=128\n\n"
             "[Video]\nBaseCX=1280\nBaseCY=720\nOutputCX=1280\nOutputCY=720\nFPSType=0\nFPSCommon=30\n"
             "ColorFormat=NV12\nColorSpace=709\nColorRange=Partial\n\n[Audio]\nSampleRate=48000\nChannelSetup=Stereo\n")
 
@@ -132,14 +146,44 @@ def perfil_ini(pasta=None):
 PERFIL = perfil_ini("C:/Users/Videos/Celular OBS")  # so para os testes antigos; o real sai de perfil_ini()
 
 
-def prepara_obs(base=None):
+def mantem_escolha_da_janela(nova, arquivo):
+    """Linux: o OBS guarda no RestoreToken a janela que o Rafael escolheu no pedido do KDE. Regravar a colecao sem ele
+    fazia o pedido voltar toda vez (e a camera ficar preta sem resposta; 30/11/2026)."""
+    try:
+        fontes = json.loads(arquivo.read_text(encoding="utf-8"))["sources"]
+        token = next(s["settings"]["RestoreToken"] for s in fontes if s.get("id", "").startswith("pipewire"))
+    except (OSError, ValueError, KeyError, StopIteration):
+        return
+    for s in nova["sources"]:
+        if s.get("id", "").startswith("pipewire"):
+            s["settings"]["RestoreToken"] = token
+
+
+def so_linux(nova, som):
+    """No Linux nao existe o som POR JANELA do Windows (o OBS recusava a fonte e a gravacao saia muda). Com --som entra o
+    audio de saida do PC (o scrcpy toca nele, junto com o que mais estiver tocando); sem --som, nenhum."""
+    fonte = next(s for s in nova["sources"] if s["name"] == "Som do celular")
+    if som:
+        fonte.update(id="pulse_output_capture", versioned_id="pulse_output_capture", settings={"device_id": "default"})
+        return
+    nova["sources"].remove(fonte)
+    cena = next(s for s in nova["sources"] if s["id"] == "scene")
+    cena["settings"]["items"] = [i for i in cena["settings"]["items"] if i["name"] != "Som do celular"]
+
+
+def prepara_obs(base=None, som=False):
     """Grava so os arquivos deste script; os do Rafael ficam como estao."""
     base = base or pasta_obs()
     cenas = base / "basic" / "scenes"
     perfil = base / "basic" / "profiles" / ARQ
     cenas.mkdir(parents=True, exist_ok=True)
     perfil.mkdir(parents=True, exist_ok=True)
-    (cenas / f"{ARQ}.json").write_text(json.dumps(colecao(), ensure_ascii=False, indent=1), encoding="utf-8")
+    arquivo = cenas / f"{ARQ}.json"
+    nova = colecao()
+    if not NO_WINDOWS:
+        so_linux(nova, som)
+        mantem_escolha_da_janela(nova, arquivo)
+    arquivo.write_text(json.dumps(nova, ensure_ascii=False, indent=1), encoding="utf-8")
     (perfil / "basic.ini").write_text(perfil_ini(), encoding="utf-8")
 
 
@@ -207,7 +251,7 @@ def grava_no_obs(acao="iniciar"):
 
 
 # ---------------------------------------------------------------- aviso na barra do celular (pedido do Rafael, 05/11)
-SSH = pathlib.Path(r"C:\Program Files\Git\usr\bin\ssh.exe")
+SSH = pathlib.Path(r"C:\Program Files\Git\usr\bin\ssh.exe") if os.name == "nt" else pathlib.Path(shutil.which("ssh") or "/usr/bin/ssh")
 CHAVE_TERMUX = pathlib.Path(os.environ.get("USERPROFILE", str(pathlib.Path.home()))) / ".ssh" / "a12_termux"
 PORTA_SSH_LOCAL = 8023  # a 8022 e do termux.ps1; esta e so do aviso
 CEL = "/data/data/com.termux/files/home/bin/cel"
@@ -394,8 +438,18 @@ def dmz_aberta():
         return False
 
 
+def tailscale_sem_root():
+    """30/11/2026: a Tailscale do Linux roda sem root (parise-linux/scripts/tailscale-usuario.sh)? (os testes trocam)"""
+    return os.name != "nt" and not os.path.exists("/run/tailscale/tailscaled.sock") and os.path.exists(
+        os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), "tailscale-usuario", "tailscaled.sock"))
+
+
 def ip_tailnet():
-    """O IP do A12 na Tailscale AGORA (muda se o aparelho for reinstalado); sem resposta, o de reserva."""
+    """O IP do A12 na Tailscale AGORA (muda se o aparelho for reinstalado); sem resposta, o de reserva.
+    30/11/2026 (Linux): com a Tailscale SEM root o PC chega no A12 pelo repasse 127.0.100.1:5555 (servico repasse-tailnet;
+    ver adb-remoto.py IP_REPASSE). No Windows e com a Tailscale do sistema, nada muda."""
+    if tailscale_sem_root():
+        return "127.0.100.1"
     try:
         s = roda(["tailscale", "status", "--json"], 15).stdout
         for par in (json.loads(s or "{}").get("Peer") or {}).values():
@@ -447,15 +501,27 @@ def confere(tamanho):
         raise Erro(f"tamanho {tamanho} nao testado neste aparelho; use um destes: {', '.join(sorted(TAMANHOS_OK))}")
     if not shutil.which("scrcpy"):
         raise Erro("scrcpy nao encontrado")
-    if not OBS_PADRAO.exists():
+    if NO_WINDOWS and not OBS_PADRAO.exists():
         raise Erro(f"OBS nao encontrado em {OBS_PADRAO}")
+    if not NO_WINDOWS and roda(["flatpak", "info", OBS_FLATPAK]).returncode != 0:
+        raise Erro(f"OBS nao instalado (Linux: flatpak install flathub {OBS_FLATPAK})")
 
 
 def obs_aberto():
+    if not NO_WINDOWS:
+        return roda(["pgrep", "-x", "obs"]).returncode == 0
     return "obs64.exe" in roda(["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/NH"]).stdout
 
 
 def fecha_obs():
+    if not NO_WINDOWS:
+        roda(["pkill", "-TERM", "-x", "obs"])
+        for _ in range(16):
+            time.sleep(0.5)
+            if not obs_aberto():
+                return True
+        roda(["pkill", "-KILL", "-x", "obs"])
+        return False
     roda(["taskkill", "/IM", "obs64.exe"])
     for _ in range(16):
         time.sleep(0.5)
@@ -467,9 +533,22 @@ def fecha_obs():
 
 def mede_camera_virtual(segundos=5):
     """Le a camera virtual como qualquer programa de chamada leria. So mede o brilho: a imagem nao e guardada nem vista."""
-    r = roda(["ffmpeg", "-hide_banner", "-f", "dshow", "-i", "video=OBS Virtual Camera", "-t", str(segundos),
+    r = roda(["ffmpeg", "-hide_banner", *entrada_camera_virtual(), "-t", str(segundos),
               "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-f", "null", "-"], 60)
     return resume_medida(r.stdout + r.stderr)
+
+
+def entrada_camera_virtual():
+    """A camera virtual do OBS para o ffmpeg: dshow no Windows; no Linux o /dev/videoN do v4l2loopback que o OBS usa."""
+    if NO_WINDOWS:
+        return ["-f", "dshow", "-i", "video=OBS Virtual Camera"]
+    for nome in sorted(pathlib.Path("/sys/class/video4linux").glob("video*/name")):
+        try:
+            if "obs" in nome.read_text().lower() or "loopback" in nome.read_text().lower():
+                return ["-f", "v4l2", "-i", "/dev/" + nome.parent.name]
+        except OSError:
+            pass
+    return ["-f", "v4l2", "-i", "/dev/video10"]
 
 
 def resume_medida(texto):
@@ -495,7 +574,9 @@ def faixas(texto, tolerancia=0.02):
 
 def mede_faixas(entrada, segundos=3):
     """cropdetect em ~3 s da janela do scrcpy (gdigrab) ou da camera virtual (dshow); so mede, nada e gravado nem visto."""
-    fonte = ["-f", "gdigrab", "-i", f"title={TITULO}"] if entrada == "janela" else ["-f", "dshow", "-i", "video=OBS Virtual Camera"]
+    if entrada == "janela" and not NO_WINDOWS:
+        return None  # Wayland: nenhum programa le a janela de outro sem o portal perguntar; a medida fica so na camera
+    fonte = ["-f", "gdigrab", "-i", f"title={TITULO}"] if entrada == "janela" else entrada_camera_virtual()
     r = roda(["ffmpeg", "-hide_banner", *fonte, "-t", str(segundos), "-vf", "cropdetect=limit=24:round=2:reset=0", "-f", "null", "-"], 60)
     return faixas(r.stdout + r.stderr)
 
@@ -563,7 +644,7 @@ def liga(frontal, tamanho, fps, provar, so_rede, sem_espera=False, gravar=False,
     antes = le_escolha(ini)
     serial, tipo = escolhe_rota(so_rede)
     if not so_camera:
-        prepara_obs()
+        prepara_obs(som=som)
         limpa_sentinela()
     if PARAR.exists():
         PARAR.unlink()
@@ -594,6 +675,9 @@ def liga(frontal, tamanho, fps, provar, so_rede, sem_espera=False, gravar=False,
     try:
         time.sleep(4)
         if sc.poll() is not None:
+            quem = quem_usa_camera(serial) if fonte == "camera" else []
+            if quem:
+                raise Erro("a camera do celular esta ocupada por: " + ", ".join(quem) + ". Feche esse app no celular e tente de novo")
             raise Erro("o scrcpy fechou ao abrir a camera: feche o Open Camera ou outro app que esteja usando a camera e tente de novo")
         if fonte == "camera":
             tela(serial, "apagar")  # poupa bateria; keyevent 223 bloqueava em 15 s (na TELA nao: gravaria preto)
@@ -603,7 +687,7 @@ def liga(frontal, tamanho, fps, provar, so_rede, sem_espera=False, gravar=False,
             # O obs64.exe esta marcado "executar como administrador" (para capturar jogos elevados): sem isto a ponte e o atalho,
             # que rodam sem elevacao, recebiam WinError 740. RunAsInvoker ignora a marca SO nesta abertura (camera, gravacao e live
             # nao precisam de administrador); a marca do Rafael continua para quando ele abre o OBS do jeito dele.
-            obs = subprocess.Popen(args_obs(), cwd=str(OBS_PADRAO.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            obs = subprocess.Popen(args_obs(), cwd=str(OBS_PADRAO.parent) if NO_WINDOWS else None, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    env={**os.environ, "__COMPAT_LAYER": "RunAsInvoker"})
             time.sleep(8)
         if not provar:
@@ -647,7 +731,7 @@ def liga(frontal, tamanho, fps, provar, so_rede, sem_espera=False, gravar=False,
             except (subprocess.TimeoutExpired, OSError):
                 # Qualquer falha aqui nao pode pular o resto (o scrcpy, o perfil do OBS, a tela do celular): revisao
                 # dos atalhos de 12/11/2026.
-                tenta(["taskkill", "/F", "/IM", "obs64.exe"])
+                tenta(["taskkill", "/F", "/IM", "obs64.exe"] if NO_WINDOWS else ["pkill", "-KILL", "-x", "obs"])
         if sc.poll() is None:
             sc.terminate()
         if not so_camera:
@@ -675,14 +759,39 @@ def fecha_sem_fio():
     return 0
 
 
+def pid_vivo(pid):
+    """O processo de fundo ainda roda? No Linux nao ha tasklist (o status e o parar quebravam; 30/11/2026)."""
+    if not pid:
+        return False
+    if NO_WINDOWS:
+        return str(pid) in roda(["tasklist", "/FI", f"PID eq {pid}", "/NH"]).stdout
+    try:
+        return b"webcam-celular" in pathlib.Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
+def apps_com_camera(dumpsys):
+    """Pacotes na lista "Active Camera Clients" do `dumpsys media.camera`. Pura (testada)."""
+    ativos = dumpsys.partition("Active Camera Clients:")[2].partition("Allowed user IDs")[0]
+    return sorted(set(re.findall(r"Client Package Name: ([\w.]+)", ativos)))
+
+
+def quem_usa_camera(serial):
+    try:
+        r = roda(["adb"] + (["-s", serial] if serial else []) + ["shell", "dumpsys", "media.camera"], 20)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return apps_com_camera(r.stdout or "")
+
+
 def em_fundo():
     """Dados do modo de fundo, se o processo ainda estiver vivo."""
     try:
         e = json.loads(ESTADO.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    vivo = str(e.get("pid", "")) in roda(["tasklist", "/FI", f"PID eq {e.get('pid')}", "/NH"]).stdout
-    return e if vivo else None
+    return e if pid_vivo(e.get("pid")) else None
 
 
 def iniciar(a):

@@ -11,12 +11,12 @@
 # Trocar o token (o celular perde o acesso ate receber o novo): -NovoToken e depois -Parear (ou -InstalarNoCelular).
 param([switch]$Instalar, [switch]$Status, [switch]$Iniciar, [switch]$Parar, [switch]$ExportarKit, [switch]$EnviarTokenAoCelular,
       [switch]$NovoToken, [switch]$Desinstalar, [switch]$Parear, [switch]$InstalarNoCelular, [double]$Horas = 24,
-      [string]$Base = 'C:\Projetos\qwen-celular', [int]$Porta = 20130)
+      [string]$Base = $(if ($IsLinux) { Join-Path $HOME 'Projetos/qwen-celular' } else { 'C:\Projetos\qwen-celular' }), [int]$Porta = 20130)
 $ErrorActionPreference = 'Stop'
 $Tarefa = 'PontePC'
 $Raiz = Split-Path -Parent $PSScriptRoot
 $ScriptPy = Join-Path $PSScriptRoot 'ponte-pc.py'
-$PastaToken = Join-Path $env:USERPROFILE '.ponte-pc'
+$PastaToken = Join-Path $(if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }) '.ponte-pc'
 $ArqToken = Join-Path $PastaToken 'token'
 $TsExe = $null
 
@@ -96,8 +96,10 @@ if ($Status -or (-not ($Instalar -or $Iniciar -or $Parar -or $ExportarKit -or $E
         if ($vAr -eq $vArq) { Ok "Versao do servico: $vAr (a mesma do arquivo)" } else { Aviso "O servico no ar e a versao ${vAr}, mas o arquivo e a ${vArq}. Rode -Parar e depois -Iniciar." }
     } else { Falha 'Servico parado: rode -Iniciar (ou -Instalar na 1a vez).' }
     try { $pend = ((Nativo { & (AchaPython $false) $ScriptPy --pendentes }) -join "`n").Trim(); if ($pend -match '^\d+$') { Ok ("Codigos de pareamento esperando uso: $pend (-Parear gera um)") } } catch { }
-    $t = Get-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue
-    if ($t) { Ok ('Tarefa ' + $Tarefa + ' (inicia no logon): ' + $t.State) } else { Aviso 'Sem a tarefa do logon: o servico so vive ate fechar a sessao (-Instalar cria).' }
+    if ($IsLinux) {  # 03/12/2026: no Bazzite o servico e o ponte-pc.service do systemd --user (parise-linux/systemd)
+        $at = (Nativo { & systemctl --user is-enabled ponte-pc.service }) -join ''
+        if ($at -eq 'enabled') { Ok 'Servico ponte-pc.service do systemd (sobe no login): enabled' } else { Aviso "ponte-pc.service do systemd: $at" }
+    } elseif ($t = Get-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue) { Ok ('Tarefa ' + $Tarefa + ' (inicia no logon): ' + $t.State) } else { Aviso 'Sem a tarefa do logon: o servico so vive ate fechar a sessao (-Instalar cria).' }
     if (ServeAtivo) { Ok ("Porta $Porta aberta so para a tailnet") } else { Falha "Porta $Porta NAO esta aberta na tailnet (o celular nao alcanca)." }
     if (Test-Path -LiteralPath $ArqToken) { Ok 'Token existe (nunca mostrado aqui)' } else { Falha 'Sem token: -Instalar cria.' }
     foreach ($s in 'entrada', 'retorno') { $n = @(Get-ChildItem -LiteralPath (Join-Path $Base $s) -Filter '*.md' -ErrorAction SilentlyContinue).Count; Ok ("$s`: $n recado(s)") }

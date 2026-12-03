@@ -24,7 +24,10 @@ import struct
 import sys
 
 HOST = "127.0.0.1"
-CONFIG = pathlib.Path(os.environ.get("APPDATA", "")) / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+CONFIG = (pathlib.Path(os.environ.get("APPDATA", "")) / "obs-studio" if os.name == "nt"
+          # Linux (30/11/2026): o OBS do Flatpak guarda a configuracao dentro da pasta dele
+          else pathlib.Path.home() / ".var" / "app" / "com.obsproject.Studio" / "config" / "obs-studio"
+          ) / "plugin_config" / "obs-websocket" / "config.json"
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
 

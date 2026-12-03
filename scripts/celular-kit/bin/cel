@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # cel - a mao do Qwen (e do Rafael) no proprio celular, sem root e sem PC: o adb do Termux ligado ao proprio aparelho pela depuracao sem fio.
 #   cel faz "frase"                 o Rafael (ou o Univo) diz o que quer com as palavras dele e o cel roda o comando certo (--lista; --mostra so diz)
+#   cel jogo ligar|desligar|status  modo jogo: telemetria, vigia e servidor do celular pausados (o modulo root le a marca)
 #   cel status                      o que esta ligado e se a conexao com o sistema esta de pe
 #   cel conectar                    liga a conexao (religa a depuracao sem fio se o Termux tiver a permissao); `cel parear PORTA CODIGO` so na 1a vez
 #   cel motor [PORTA] [ligar|status|episodios N|parar] = a12-daemon: vigia nativo a12m (so le) de calor, memoria e tuneis, 15 s
@@ -9,6 +10,7 @@
 #   cel tela apagar|acender|status  escurece SEM bloquear (depuracao segue; acende com dois toques ou volume para cima)
 #   cel economia-dados ligar|desligar|status   Economia de dados do Android (sem dado em segundo plano no 4G; nao comprime)
 #   cel acordado ligar|desligar|status         Permanecer acordado enquanto carrega (tela nao apaga no cabo)
+#   cel dev toques|ponteiro|limites|gpu|overdraw [ligar|desligar|alternar|status] · cel pc ACAO (lista: cel pc lista) · cel cabo ligar|desligar|status (internet pelo cabo/DMZ)
 #   cel lanterna ligar|desligar                Lanterna (Termux:API; funciona sem a depuracao sem fio)
 #   cel viagem iniciar|parar|status            camera de viagem: Open Camera em janela sobre o mapa, cartao SD/Dashcam, calor so avisa
 #   cel limpar                      apaga o cache de todos os apps (os dados ficam) · cel otimizar = limpar + fechar apps parados (RAM antes/depois; --tudo para tambem o ScreenStream ocioso)
@@ -22,8 +24,57 @@
 #   OPERAR APPS: cel ler [TEXTO]    lista numerada do que esta na tela (textos, botoes, campos e o centro de cada um)
 #   cel tocar N | cel tocar "texto" | cel tocar X Y   toca (RECUSA botao sem volta: apagar, desinstalar, pagar, permitir depuracao...)
 #   cel digitar "texto" (sem acento) · cel rolar baixo|cima|direita|esquerda · cel tecla voltar|inicio|recentes|enter|apagar|tab
+#   cel vias   testa cada servico do PC (ponte, IAs, RDP, Moonlight...) pela Tailscale, cabo/DMZ e USB, na rede de agora
+#   ROOT (etapa 2, memoria/ROOT-PLANO.md): cel usbc ... (o que liga no USB-C) · cel rede-root ... · cel modulo estado|simular|desfazer
 # Conexao: porta 5555 do adb (qualquer rede, ate dados moveis; cai ao reiniciar) ou a Depuracao por Wi-Fi; sem nenhuma, pede ao PC.
 # A chave do adb fica em ~/.android (so o Termux le). Nunca copie para fora do celular.
+# --- telemetria de uso (01/12/2026): 1 linha JSON por uso no spool do univo-telemetria; o PC le pelo adb e nunca apaga.
+# So entra o nome do script, o subcomando FIXO da lista abaixo (nunca argumento: fora da lista vira "outro"), a duracao
+# em ms e se deu certo. Rodizio aqui mesmo: arquivo do dia AAAAMMDD.jsonl, apaga os com mais de 7 dias e segura o total
+# abaixo de 20 MB (5 MB por dia). Nunca atrapalha o comando: pasta sem permissao ou disco cheio = nada gravado, sem aviso.
+# Outra pasta: UNIVO_TEL_SPOOL=/caminho; desligar: UNIVO_TEL_SPOOL=off. Outro trap EXIT no script chama _tel_fim no fim.
+_TEL_SCRIPT=cel
+_TEL_SUBS=' vias faz frase jogo status usbc rede-root modulo motor conectar parear wifi bluetooth dados tela economia-dados lanterna viagem acordado aviao internet limpar otimizar telas abrir abrir-app apps procurar enviar-pc obs tv microfone depuracao ler ver tocar digitar rolar tecla cabo dev omniroute pc pc-url servidor rede ssh sh '
+_tel_t0=${EPOCHREALTIME//[!0-9]/}
+case "${1:-}" in
+  '') _TEL_SUB=nenhum ;;
+  *[!a-z0-9-]*) _TEL_SUB=outro ;;
+  *) case "$_TEL_SUBS" in *" ${1:-} "*) _TEL_SUB=$1 ;; *) _TEL_SUB=outro ;; esac ;;
+esac
+_tel_fim() {
+  local s=${1:-$?} d=${UNIVO_TEL_SPOOL:-/sdcard/Android/media/com.termux/univo-tel/spool}
+  local t1=${EPOCHREALTIME//[!0-9]/} ok=false dia lim arq f n tam total=0
+  [ "$d" = off ] && return 0
+  [ -n "$_tel_t0" ] && [ -n "$t1" ] || return 0
+  [ "$s" = 0 ] && ok=true
+  {
+    printf -v dia '%(%Y%m%d)T' -1
+    arq="$d/$dia.jsonl"
+    if [ ! -e "$arq" ]; then
+      # primeiro uso do dia: rodizio (o glob vem em ordem, do dia mais velho ao mais novo)
+      [ -d "$d" ] || mkdir -p "$d" || return 0
+      printf -v lim '%(%Y%m%d)T' $((EPOCHSECONDS - 7 * 86400))
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ -e "$f" ] || continue
+        n=${f##*/}; n=${n%.jsonl}
+        if [[ $n < $lim ]]; then rm -f "$f"; continue; fi
+        tam=$(stat -c %s "$f" || echo 0); total=$((total + ${tam:-0}))
+      done
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ "$total" -lt 20000000 ] && break
+        tam=$(stat -c %s "$f" || echo 0); rm -f "$f" && total=$((total - ${tam:-0}))
+      done
+    else
+      tam=$(stat -c %s "$arq" || echo 0)
+      [ "${tam:-0}" -lt 5000000 ] || return 0
+    fi
+    printf '{"ts":%s,"tipo":"evento","dispositivo":"a12","nome":"script_uso","detalhe":{"script":"%s","sub":"%s","ms":%s,"ok":%s}}\n' \
+      "$EPOCHSECONDS" "$_TEL_SCRIPT" "$_TEL_SUB" $(((t1 - _tel_t0) / 1000)) "$ok" >> "$arq"
+  } 2>/dev/null
+  return 0
+}
+trap '_tel_fim' EXIT
+# --- fim da telemetria de uso
 set -u
 DIR=/data/local/tmp
 DEX="$DIR/tela.dex"
@@ -89,18 +140,51 @@ tenta() { # tenta conectar numa porta local; guarda a porta que deu certo
   s=$(serial); [ -n "$s" ] || return 1
   echo "$1" > "$PORTA"; echo "$s" > "$CONEXAO"; return 0
 }
+pc_url() { # 29/11/2026: a ponte do PC pela via mais perto. Pelo adb (cabo ou DMZ, o PC abre um "adb reverse" da 20140)
+  # ela responde em 127.0.0.1 SEM internet; senao, pela Tailscale. A resposta vale 20 s (~/.cache/cel-pc-url).
+  # 29/11/2026 (revisao): qualquer app do celular pode escutar numa porta de 127.0.0.1 e receber o token. Por isso a via local
+  # so vale se provar que conhece o token: o celular manda um desafio aleatorio e a ponte devolve o HMAC-SHA256 dele
+  # (chave = PONTE_PC_TOKEN). Sem token, sem python3 ou com prova errada: a Tailscale.
+  # 29/11/2026 (2a revisao): a via local e a 20140, NAO a 20130. A 20130 o PC publica na tailnet: um espiao em
+  # 127.0.0.1:20130 repassaria o desafio ao PC pela Tailscale e devolveria a prova certa. A 20140 so existe em 127.0.0.1
+  # do PC (so chega aqui pelo adb reverse) e so ela responde a prova; a Tailscale continua na 20130.
+  local c="$HOME/.cache/cel-pc-url" u tk d r
+  if [ -f "$c" ] && [ $(( $(date +%s) - $(stat -c %Y "$c" 2>/dev/null || echo 0) )) -lt 20 ]; then cat "$c"; return 0; fi
+  u="http://${IA_PC_IP:-100.64.0.1}:20130"
+  tk=$(grep -m1 '^PONTE_PC_TOKEN=' "$HOME/.qwen/.env" 2>/dev/null | cut -d= -f2-)
+  if [ -n "$tk" ] && command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+    d=$(head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    if [ "${#d}" = 64 ]; then
+      r=$(curl -s -f --connect-timeout 1 -m 2 "http://127.0.0.1:20140/saude?desafio=$d" 2>/dev/null)
+      # o token vai ao python3 pela variavel de ambiente (nunca na linha de comando) e a resposta pela entrada padrao
+      if [ -n "$r" ] && printf '%s' "$r" | CEL_PROVA_TK="$tk" CEL_PROVA_DESAFIO="$d" python3 -c '
+import hashlib, hmac, json, os, sys
+try:
+    r = json.loads(sys.stdin.read())
+    esperada = hmac.new(os.environ["CEL_PROVA_TK"].encode(), os.environ["CEL_PROVA_DESAFIO"].encode(), hashlib.sha256).hexdigest()
+    ok = isinstance(r, dict) and r.get("ok") is True and isinstance(r.get("prova"), str) and hmac.compare_digest(r["prova"].lower(), esperada)
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+' 2>/dev/null; then u=http://127.0.0.1:20140; fi
+    fi
+  fi
+  mkdir -p "$HOME/.cache" && printf '%s\n' "$u" > "$c"; printf '%s\n' "$u"
+}
 pede_ao_pc() { # $1 = acao da lista fechada da ponte do PC; o token vai pela entrada padrao do curl, nunca na linha de comando
-  local tk url="${PONTE_URL:-http://${IA_PC_IP:-100.64.0.1}:20130}"
+  local tk url
   tk=$(grep -m1 '^PONTE_PC_TOKEN=' "$HOME/.qwen/.env" 2>/dev/null | cut -d= -f2-)
   [ -n "$tk" ] && command -v curl >/dev/null 2>&1 || return 1
+  url="${PONTE_URL:-$(pc_url)}"  # so com token: sem ele, nenhum curl sai do celular
   [ "$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "$url/saude" 2>/dev/null)" = 200 ] || return 1
   printf 'header = "Authorization: Bearer %s"\n' "$tk" | curl -s -K - -m 60 -H 'Content-Type: application/json' -o /dev/null \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"acao_pc\",\"arguments\":{\"nome\":\"$1\"}}}" "$url/mcp" 2>/dev/null
 }
 pede_ao_pc_saida() { # como pede_ao_pc, mas devolve a saida da acao (texto do script do PC) para mostrar ao Rafael
-  local tk url="${PONTE_URL:-http://${IA_PC_IP:-100.64.0.1}:20130}" j
+  local tk url j
   tk=$(grep -m1 '^PONTE_PC_TOKEN=' "$HOME/.qwen/.env" 2>/dev/null | cut -d= -f2-)
   [ -n "$tk" ] && command -v curl >/dev/null 2>&1 || return 1
+  url="${PONTE_URL:-$(pc_url)}"  # so com token: sem ele, nenhum curl sai do celular
   [ "$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "$url/saude" 2>/dev/null)" = 200 ] || return 1
   j=$(printf 'header = "Authorization: Bearer %s"\n' "$tk" | curl -s -K - -m 200 -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"acao_pc\",\"arguments\":{\"nome\":\"$1\"}}}" "$url/mcp" 2>/dev/null) || return 1
@@ -277,6 +361,13 @@ precisa() {
   S=$(serial)
 }
 sh_() { adb -s "$S" shell "$@"; }
+pede_root() { # 03/12/2026 (auditoria): o Univo (yolo) chegava a root por cel sh -> adb (uid 2000) -> su do Magisk liberado ao shell.
+  # Tira aspas e barras e procura su/magisk/resetprop como palavra. Barreira PARCIAL (filtro de texto); a trava de verdade
+  # e o Magisk perguntar antes de dar root ao shell (decisao do Rafael, memoria/AUDITORIA-COMPLETA-2026-12-03.md item 8).
+  local c=${1//\"/} re='(^|[^a-z0-9_.-])(su|magisk|magiskpolicy|resetprop|ksud|apd)([^a-z0-9_]|$)'
+  c=${c//\'/}; c=${c//\\/}; c=${c,,}
+  [[ $c =~ $re ]]
+}
 solto() { # sobrevive a queda da propria conexao (desligar o Wi-Fi derruba a depuracao sem fio)
   sh_ "setsid nohup sh -c '$1' >/dev/null 2>&1 </dev/null &"
 }
@@ -330,7 +421,12 @@ faz_acha() { # $f = frase normalizada -> CMD (comando fixo, nunca texto do usuar
   para_() { case "$f" in " para "*|" pare "*) return 0 ;; esac; tem " para de " " pare " " parar " "termin" "encerr" " chega de" " stop" "finaliz" " para a grav" " para o link" " para a transm" " para a camera" " para o video"; }
   desl() { tem "deslig" " apaga" "desativ" " corta " " tira "; }
   liga() { tem " liga" " ligue" "acend" " ativa" " ative" " abre " " abrir " " coloca" " poe " " inicia" " comeca"; }
-  if tem "grava a tela" "gravar a tela" "grava minha tela" "gravar minha tela" "gravacao da tela" "grava a minha tela"; then
+  if tem "modo jogo" "modo de jogo" "modo gamer" "vou jogar" "hora de jogar" "jogar agora" "gravar jogando" "gravando jogando" "gravar gameplay" "gameplay"; then
+    if tem "status" "ta ligad" "esta ligad" "como esta"; then CMD="cel jogo status"
+    elif para_ || desl || tem "parei de jogar" "acabei de jogar" "sai do jogo"; then CMD="cel jogo desligar"
+    else CMD="cel jogo ligar"; fi
+  elif tem "parei de jogar" "terminei de jogar" "acabei de jogar" "sai do jogo"; then CMD="cel jogo desligar"
+  elif tem "grava a tela" "gravar a tela" "grava minha tela" "gravar minha tela" "gravacao da tela" "grava a minha tela"; then
     if para_ || desl; then CMD="cel obs parar-gravacao"; else CMD="cel obs gravar-tela"; fi
   elif tem "viagem" "dashcam" "camera do carro" "camera de viagem" "grava o caminho" "grava a estrada" "grava o trajeto" "grava enquanto" "gravando" "gravacao"; then
     if tem "ta gravando" "esta gravando" "como esta" "status" "gravando mesmo"; then CMD="cel viagem status"
@@ -388,6 +484,7 @@ case "${1:-status}" in
       echo '  internet livre para o notebook                     -> link internet'
       echo '  liga/desliga a VPN / a VPN esta ligada?            -> saida ligar|desligar|status'
       echo '  wifi, bluetooth, dados, modo aviao (liga/desliga)  -> cel wifi|bluetooth|dados|aviao ...'
+      echo '  modo jogo / vou jogar / gravar jogando / terminei  -> cel jogo ligar|desligar|status'
       echo '  apaga/acende a tela · internet caiu · reiniciou sozinho · bateria/status'
       exit 0
     fi
@@ -421,6 +518,14 @@ case "${1:-status}" in
       echo "Conexao com o sistema: NAO (ligue o Wi-Fi e a Depuracao sem fio; sem Wi-Fi, use o PC pela ponte)"
     fi
     ;;
+  usbc|rede-root) # root (01/12): comandos proprios do kit; sem root fazem so o que da e saem com codigo 3
+    cmd=$1; shift; exec "${0%/*}/$cmd" "$@" ;;
+  modulo) # modulo Magisk a12-embeeded (01/12): so existe depois do root (etapa 2)
+    acao=${2:-estado}
+    case "$acao" in estado|simular|desfazer) ;; *) echo "Use: cel modulo estado|simular|desfazer"; exit 2 ;; esac
+    command -v su >/dev/null 2>&1 || { echo "precisa de root (etapa 2): memoria/ROOT-PLANO.md"; exit 3; }
+    [ "$acao" = desfazer ] && { printf 'Desfazer os ajustes do modulo (volta os valores de antes)? [s/N] '; read -r r; [ "$r" = s ] || exit 0; }
+    exec su -c "sh /data/adb/modules/a12-embeeded/service.sh --$acao" ;;
   motor) # a12-daemon (24/11): o vigia nativo a12m (Rust, SO LE) a cada 15 s: pressao, calor, memoria livre e tuneis da VPN
     shift
     if [ -n "${1:-}" ] && [ -z "${1//[0-9]/}" ]; then tem_adb; timeout 10 adb connect "127.0.0.1:$1" >/dev/null 2>&1; shift; fi
@@ -862,6 +967,286 @@ case "${1:-status}" in
       volume-mais) k=24 ;; volume-menos) k=25 ;; *) echo "Use: cel tecla voltar|inicio|recentes|enter|apagar|tab|volume-mais|volume-menos (liga/desliga a tela: cel tela)"; exit 2 ;;
     esac
     precisa; sh_ "input keyevent $k"; echo "Tecla ${2} enviada." ;;
-  sh) shift; [ $# -gt 0 ] || { echo "Use: cel sh \"comando\""; exit 2; }; precisa; sh_ "$*" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  cabo) # 29/11/2026 (pedido do Rafael): internet pelo cabo Ethernet (DMZ) liga/desliga SEM tirar o cabo. O interruptor e o
+    # da Samsung (Configuracoes > Conexoes > Mais configuracoes > Ethernet): so o sistema muda (setUserDisabled pede a
+    # assinatura da plataforma) e a chave system eth_disabled so vale ao plugar de novo; por isso o cel abre a tela por
+    # um instante, toca no interruptor e volta. Desligado: o cabo cai e o Android usa o Wi-Fi ou os dados (o adb pela DMZ
+    # cai junto; fica o da Tailscale). Ultima linha: "Internet pelo cabo (...): ligado|desligado" (o botao le dali).
+    a="${2:-status}"
+    case "$a" in ligar|desligar|alternar|status|saiu) ;; *) echo "Use: cel cabo ligar|desligar|alternar|status|saiu"; exit 2 ;; esac
+    if [ "$a" = saiu ]; then  # o vigia do app Botoes avisa que o cabo saiu (tirado ou desligado): o Wi-Fi volta
+      # 29/11/2026 (revisao): ANTES do `precisa`. O adb pela DMZ cai junto com o cabo, e o `precisa` saia com 2 sem religar
+      # o Wi-Fi (celular so nos dados). 1o o Termux:API (nao pede adb); so depois o caminho do adb, se ele estiver de pe.
+      # A marca so some quando o Wi-Fi esta ligado de verdade: senao o proximo aviso (ou o boot) tenta de novo.
+      if [ -e "$HOME/.cache/cel-cabo-desligou-wifi" ]; then
+        wifi_on() { local w; w=$(timeout 10 settings get global wifi_on 2>/dev/null | tr -d '\r')
+          [ -n "$w" ] || { [ -n "$S" ] && w=$(sh_ "settings get global wifi_on" 2>/dev/null | tr -d '\r'); }
+          case "$w" in 1|2) return 0 ;; *) return 1 ;; esac; }
+        command -v termux-wifi-enable >/dev/null 2>&1 && timeout 20 termux-wifi-enable true </dev/null >/dev/null 2>&1
+        for _ in 1 2 3; do wifi_on && break; sleep 1; done
+        if ! wifi_on && command -v adb >/dev/null 2>&1; then
+          s=$(serial); [ -n "$s" ] || { fixa && s=$(serial); }
+          [ -n "$s" ] && { S="$s"; sh_ "svc wifi enable" >/dev/null 2>&1; for _ in 1 2 3; do wifi_on && break; sleep 1; done; }
+        fi
+        if wifi_on; then rm -f "$HOME/.cache/cel-cabo-desligou-wifi"
+        else echo "Nao consegui religar o Wi-Fi (sem o Termux:API e sem o adb): ligue o Wi-Fi na barra de cima."; fi
+      fi
+      echo "Internet pelo cabo (saiu; agora Wi-Fi ou dados): desligado"; exit 0
+    fi
+    precisa
+    d=$(sh_ "settings get system eth_disabled" | tr -d '\r'); [ "$d" = 1 ] && lig=0 || lig=1
+    case "$a" in ligar) quer=1 ;; desligar) quer=0 ;; alternar) quer=$((1 - lig)) ;; status) quer=$lig ;; esac
+    if [ "$quer" != "$lig" ]; then
+      # fecha o painel antes: com ele aberto, o 1o interruptor da tela seria um botao do painel (ex.: Wi-Fi)
+      # --display 0: sempre na tela principal (uma tela virtual aberta, como a do scrcpy, ficava com a tarefa e o toque
+      # caia na tela inicial)
+      sh_ "cmd statusbar collapse; am start -W --display 0 -n 'com.android.settings/.Settings\$EthernetSettingsActivity'" >/dev/null 2>&1
+      tocou=0
+      for _ in 1 2 3 4 5; do
+        sleep 1
+        b=$(sh_ "uiautomator dump /data/local/tmp/cel-cabo.xml >/dev/null 2>&1; cat /data/local/tmp/cel-cabo.xml" \
+          | tr '>' '\n' | grep 'package="com.android.settings"' | grep 'checkable="true"' | head -1 | grep -o 'bounds="[^"]*"')
+        [ -n "$b" ] || continue
+        set -- $(printf '%s' "$b" | tr -c '0-9' ' ')
+        sh_ "input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))"; tocou=1; break
+      done
+      sh_ "rm -f /data/local/tmp/cel-cabo.xml; input keyevent 4" >/dev/null 2>&1
+      [ "$tocou" = 1 ] || { echo "Nao achei o interruptor do Ethernet (tela bloqueada?). Abra Configuracoes > Conexoes > Mais configuracoes > Ethernet."; exit 1; }
+      for _ in 1 2 3 4 5 6 7 8; do
+        sleep 1; d=$(sh_ "settings get system eth_disabled" | tr -d '\r'); [ "$d" = 1 ] && lig=0 || lig=1
+        [ "$lig" = "$quer" ] && break
+      done
+      # 29/11/2026 (revisao): o toque pode cair fora do interruptor (tela mudou, outro interruptor). Antes o cel seguia e
+      # desligava/religava o Wi-Fi com o cabo no estado ERRADO (podia deixar o celular sem internet). Agora nao mexe.
+      if [ "$lig" != "$quer" ]; then
+        echo "O interruptor nao mudou (o toque nao pegou ou a tela mudou): nada mexido no Wi-Fi. Tente de novo ou use Configuracoes > Conexoes > Mais configuracoes > Ethernet."
+        echo "Internet pelo cabo (sem mudanca): $([ "$lig" = 1 ] && echo ligado || echo desligado)"; exit 1
+      fi
+    fi
+    # A barra de cima mostra a rede que a VPN da Tailscale usa por baixo, e a Tailscale prefere o Wi-Fi quando ele esta
+    # ligado (medido em 29/11: cabo como rede principal e a barra so com o Wi-Fi). Por isso o modo cabo desliga o Wi-Fi
+    # (os dados ficam de reserva) e o modo sem cabo religa o Wi-Fi SO se fomos nos que desligamos.
+    MARCA_WIFI="$HOME/.cache/cel-cabo-desligou-wifi"
+    if [ "$lig" = 1 ]; then
+      ip=""
+      for _ in $(seq 1 25); do  # o cabo leva ~20 s para pegar endereco depois de religado
+        ip=$(sh_ "ip -4 -o addr show eth0 2>/dev/null" | grep -oE 'inet [0-9.]+' | cut -d' ' -f2)
+        [ -n "$ip" ] || [ "$a" = status ] && break
+        sleep 1
+      done
+      if [ -n "$ip" ] && [ "$a" != status ] && [ "$(sh_ "settings get global wifi_on" | tr -d '\r')" != 0 ]; then
+        mkdir -p "$HOME/.cache"; : > "$MARCA_WIFI"; sh_ "svc wifi disable" >/dev/null 2>&1
+      fi
+      case "$ip" in 10.0.10.*) via="DMZ" ;; "") via="sem cabo plugado" ;; *) via="cabo" ;; esac
+      echo "Internet pelo cabo ($via): ligado"
+    else
+      if [ -e "$MARCA_WIFI" ] && [ "$a" != status ]; then sh_ "svc wifi enable" >/dev/null 2>&1; rm -f "$MARCA_WIFI"; fi
+      echo "Internet pelo cabo (agora Wi-Fi ou dados): desligado"
+    fi ;;
+  dev) # 29/11/2026 (pedido do Rafael: um botao no painel para cada opcao do desenvolvedor): as que um app NAO muda
+    # sozinho (chave oculta do sistema ou propriedade de depuracao). O app Botoes chama isto pelo Termux; a ultima linha
+    # da saida e sempre "dev NOME: ligado|desligado" (o botao le o estado dali).
+    o="${2:-}"; a="${3:-alternar}"; k=""; p=""
+    case "$o" in
+      toques) k="system show_touches" ;; ponteiro) k="system pointer_location" ;;
+      limites) p=debug.layout ;; gpu) p=debug.hwui.profile ;; overdraw) p=debug.hwui.overdraw ;;
+      *) echo "Use: cel dev toques|ponteiro|limites|gpu|overdraw ligar|desligar|alternar|status"; exit 2 ;;
+    esac
+    case "$a" in ligar|desligar|alternar|status) ;; *) echo "Use: cel dev $o ligar|desligar|alternar|status"; exit 2 ;; esac
+    precisa
+    if [ -n "$k" ]; then atual=$(sh_ "settings get $k" | tr -d '\r'); [ "$atual" = 1 ] && liga=1 || liga=0
+    else atual=$(sh_ "getprop $p" | tr -d '\r'); case "$atual" in true|visual_bars|show) liga=1 ;; *) liga=0 ;; esac; fi
+    case "$a" in ligar) novo=1 ;; desligar) novo=0 ;; alternar) novo=$((1 - liga)) ;; status) novo=$liga ;; esac
+    if [ "$a" != status ]; then
+      if [ -n "$k" ]; then sh_ "settings put $k $novo" >/dev/null
+      else
+        case "$o" in limites) v=true ;; gpu) v=visual_bars ;; overdraw) v=show ;; esac
+        [ "$novo" = 1 ] || v=false
+        # 1599295570 = SYSPROPS_TRANSACTION: avisa os apps abertos para relerem a propriedade (sem reiniciar nada)
+        sh_ "setprop $p $v; service call activity 1599295570" >/dev/null
+      fi
+    fi
+    echo "dev $o: $([ "$novo" = 1 ] && echo ligado || echo desligado)" ;;
+  omniroute) # 02/12/2026 (pedido do Rafael): abre o painel do OmniRoute do PC pela via que responder: cabo USB (adb reverse) ou
+    # Tailscale (Wi-Fi, dados moveis, hotspot, DMZ). A senha do painel ele digita; nada dela fica no celular. "testar" so mostra as vias.
+    achou=""
+    for u in http://100.64.0.1:20128 http://127.0.0.1:20128 http://127.0.0.1:20129; do  # Tailscale antes: em 127.0.0.1 outro app poderia se passar pelo painel
+      c=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 4 -m 8 "$u/api/health" 2>/dev/null)
+      case "$u" in *127.0.0.1:20128) n="PC pelo cabo USB" ;; *100.64*) n="PC pela Tailscale" ;; *) n="servidor do celular" ;; esac
+      if [ "$c" = 200 ]; then echo "$n: responde ($u)"; [ -n "$achou" ] || achou="$u"; else echo "$n: nao responde"; fi
+    done
+    [ -n "$achou" ] || { echo "Nenhum OmniRoute alcancado (PC ligado? Tailscale ligada?)."; exit 1; }
+    [ "${2:-}" = testar ] || termux-open-url "$achou/" ;;
+  pc) # 29/11/2026: UMA acao da lista fechada da ponte do PC (os botoes do painel usam). A ponte recusa nome fora da lista.
+    a="${2:-lista}"
+    case "$a" in *[!a-z0-9-]*|"") echo "Nome de acao invalido (so letras minusculas, numeros e -)."; exit 2 ;; esac
+    tk=$(grep -m1 '^PONTE_PC_TOKEN=' "$HOME/.qwen/.env" 2>/dev/null | cut -d= -f2-)
+    [ -n "$tk" ] || { echo "Sem o token da ponte do PC (no PC: ponte-pc.ps1 -EnviarTokenAoCelular)."; exit 1; }
+    url="${PONTE_URL:-$(pc_url)}"
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "$url/saude" 2>/dev/null)" = 200 ] \
+      || { echo "O PC nao respondeu (ligado? Tailscale? ponte no ar?)."; exit 1; }
+    j=$(printf 'header = "Authorization: Bearer %s"\n' "$tk" | curl -s -K - -m 290 -H 'Content-Type: application/json' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"acao_pc\",\"arguments\":{\"nome\":\"$a\"}}}" "$url/mcp" 2>/dev/null) \
+      || { echo "A ponte do PC nao respondeu a tempo."; exit 1; }
+    printf '%s' "$j" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)["result"]
+    t = r["content"][0]["text"]
+except Exception:
+    print("Resposta inesperada da ponte do PC."); sys.exit(1)
+if r.get("isError"):
+    print(t); sys.exit(1)
+try:
+    d = json.loads(t)
+except ValueError:
+    print(t); sys.exit(0)
+if "acoes" in d:
+    print("\n".join(k + ": " + v for k, v in d["acoes"].items())); sys.exit(0)
+print(d.get("saida") or "feito")
+sys.exit(0 if d.get("codigo_de_saida", 0) == 0 else 1)
+' ;;
+  pc-url) pc_url ;;  # a ponte do PC pela via mais perto (os outros comandos do kit usam isto)
+  jogo) # 02/12/2026 (pedido do Rafael): modo jogo = telemetria do Univo, vigia a12m e servidor do celular PAUSADOS para o
+    # jogo/gravacao render o maximo. A marca ~/.cache/modo-jogo e lida pelo modulo univo-sistema (root) a cada minuto.
+    MJ="$HOME/.cache/modo-jogo"
+    case "${2:-status}" in
+      ligar) mkdir -p "$HOME/.cache"; date +%s > "$MJ"
+        "$0" servidor desligar >/dev/null 2>&1 || true
+        # o PC tambem para de puxar telemetria do celular (a coleta pelo adb gasta CPU daqui); PC fora = segue so aqui
+        timeout 40 "$0" pc pc-jogo-ligar >/dev/null 2>&1 && echo "PC: modo jogo ligado tambem." || echo "PC fora de alcance: so o celular entrou no modo jogo."
+        echo "Modo jogo LIGADO: telemetria do Univo, vigia a12m e servidor do celular pausados (o sistema confirma em ate 1 min)."
+        echo "Dica: feche o que nao vai usar antes de abrir o jogo (cel otimizar). Para voltar: cel jogo desligar" ;;
+      desligar) rm -f "$MJ"
+        timeout 40 "$0" pc pc-jogo-desligar >/dev/null 2>&1 || true
+        echo "Modo jogo DESLIGADO: telemetria e vigia voltam em ate 1 min; o servidor volta sozinho quando o PC pedir." ;;
+      status) if [ -f "$MJ" ]; then echo "Modo jogo: LIGADO desde $(date -d "@$(cat "$MJ")" '+%d/%m %H:%M' 2>/dev/null)"
+              else echo "Modo jogo: desligado"; fi ;;
+      *) echo "Use: cel jogo ligar|desligar|status"; exit 2 ;;
+    esac ;;
+  servidor) # 29/11/2026 (pedido do Rafael): o servidor do celular que substitui o PC e trabalha junto com ele = o OmniRoute
+    # de reserva (mesmos combos codigo/auditoria/rapido, so em 127.0.0.1:20129). Fica em SEGUNDO PLANO ate ele desligar
+    # (o Termux:Boot religa se a marca ~/.cache/cel-servidor-manter existir). O PC o alcanca em 127.0.0.1:20129 pelo adb
+    # (cabo USB, hub Ethernet/DMZ ou Wi-Fi de casa: adb-remoto.py garantir abre o forward). Ultima linha: "...: ligado|desligado".
+    GW_DIR="${PREFIX:-/data/data/com.termux/files/usr}/lib/node_modules/omniroute"; GW_DADOS="$HOME/.omniroute"; P=20129
+    MARCA="$HOME/.cache/cel-servidor-manter"; LOGS="$HOME/.cache/cel-servidor.log"
+    # 29/11/2026 (revisao): UM dono so da porta 20129. O boot, o `rede mudou` e o `ia` chamavam o `ligar` ao mesmo tempo e
+    # subiam dois node na mesma porta (um derrubava o outro). Agora: trava (mkdir e atomico; o flock nem sempre existe
+    # no Termux), o processo que ja esta subindo so e esperado, e o cel mata SO o PID que ele gravou.
+    PIDF="$HOME/.cache/cel-servidor.pid"; TRAVA="$HOME/.cache/cel-servidor.trava"
+    no_ar() { [ "$(curl -s -o /dev/null -w '%{http_code}' -m 3 "http://127.0.0.1:$P/api/monitoring/health" 2>/dev/null)" = 200 ]; }
+    subindo() { pgrep -f "omniroute.mjs serve --port $P" >/dev/null 2>&1; }
+    pid_meu() { # imprime o PID gravado se ele ainda for o servidor (o numero pode ter sido reaproveitado por outro processo)
+      local p; p=$(cat "$PIDF" 2>/dev/null); case "$p" in ''|*[!0-9]*) return 1 ;; esac
+      tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q "omniroute.mjs serve --port $P" && echo "$p"; }
+    mata_meu() { local p; p=$(pid_meu) && kill "$p" 2>/dev/null; rm -f "$PIDF"; }
+    case "${2:-status}" in
+      ligar|reiniciar)
+        { [ -f "$GW_DADOS/pronto" ] && [ -f "$GW_DIR/bin/omniroute.mjs" ]; } \
+          || { echo "Servidor sem provedor configurado (no PC: scripts\\omniroute-celular.ps1 -Ativar). Servidor do celular: desligado"; exit 1; }
+        mkdir -p "$HOME/.cache"
+        # CEL_SERVIDOR_TEMPORARIO=1 (o ia como reserva): liga sem a marca de manter, para o boot nao religar depois
+        [ "${CEL_SERVIDOR_TEMPORARIO:-0}" = 1 ] || : > "$MARCA"
+        dono=0
+        for _ in $(seq 1 130); do
+          if mkdir "$TRAVA" 2>/dev/null; then echo $$ > "$TRAVA/pid"; dono=1; break; fi
+          q=$(cat "$TRAVA/pid" 2>/dev/null)
+          if [ -n "$q" ] && ! kill -0 "$q" 2>/dev/null; then rm -rf "$TRAVA"; continue; fi   # o dono morreu: trava velha
+          if [ -z "$q" ] && [ $(( $(date +%s) - $(stat -c %Y "$TRAVA" 2>/dev/null || date +%s) )) -gt 180 ]; then rm -rf "$TRAVA"; continue; fi
+          no_ar && break   # outro cel ja esta subindo: so espera ele
+          sleep 1
+        done
+        if [ "$dono" = 1 ]; then
+          trap '_tel_s=$?; rm -rf "$TRAVA"; _tel_fim "$_tel_s"' EXIT
+          if [ "$2" = reiniciar ]; then mata_meu; sleep 2; fi
+          if ! no_ar; then
+            if ! subindo; then  # processo que ja existe e ainda nao responde (o node leva ~1 min): so esperar
+              livre=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+              [ "${livre:-0}" -ge 800 ] || { echo "Memoria livre ${livre} MB (o servidor pede 800): feche apps. Servidor do celular: desligado"; exit 1; }
+              ( cd "$GW_DIR" || exit 1
+                DATA_DIR="$GW_DADOS" OMNIROUTE_SERVER_HOST=127.0.0.1 OMNIROUTE_MEMORY_MB=384 \
+                  setsid nohup node bin/omniroute.mjs serve --port "$P" --no-open --no-tray --headless --no-recovery >"$LOGS" 2>&1 </dev/null &
+                echo $! > "$PIDF" )
+            fi
+            for _ in $(seq 1 60); do no_ar && break; sleep 2; done
+          fi
+        fi
+        if no_ar; then echo "Servidor do celular (127.0.0.1:$P; no PC pelo adb na mesma porta): ligado"
+        else echo "O servidor nao subiu (veja ~/.cache/cel-servidor.log). Servidor do celular: desligado"; exit 1; fi ;;
+      desligar) rm -f "$MARCA"; mata_meu; sleep 1
+        if no_ar; then echo "O servidor no ar nao foi ligado pelo cel (reserva de um Univo aberto?): ficou como estava. Servidor do celular (127.0.0.1:$P): ligado"
+        else echo "Servidor do celular: desligado"; fi ;;
+      status) if no_ar; then echo "Servidor do celular (127.0.0.1:$P): ligado"; else echo "Servidor do celular: desligado"; fi ;;
+      *) echo "Use: cel servidor ligar|desligar|reiniciar|status"; exit 2 ;;
+    esac ;;
+  rede) # 29/11/2026: o vigia do app Botoes avisa a cada troca da rede principal (Wi-Fi, dados, cabo, hotspot...): na hora,
+    # religa o SSH se o Android o matou, esquece o caminho guardado ate o PC (o proximo pedido acha o novo) e religa o
+    # servidor do celular se ele devia estar ligado. Sem rede nenhuma de fora: nao usa internet.
+    case "${2:-}" in
+      mudou)
+        # 29/11/2026 (revisao): o SSH so volta se o Rafael nao o desligou (`cel ssh desligar` grava a marca) e sempre so em
+        # 127.0.0.1 e sem senha, qualquer que seja o sshd_config
+        [ -e "$HOME/.cache/cel-ssh-desligado" ] || pgrep -x sshd >/dev/null 2>&1 || sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no
+        rm -f "$HOME/.cache/cel-pc-url"
+        if [ -f "$HOME/.cache/cel-servidor-manter" ] && \
+           [ "$(curl -s -o /dev/null -w '%{http_code}' -m 3 http://127.0.0.1:20129/api/monitoring/health 2>/dev/null)" != 200 ]; then
+          ( setsid nohup "$0" servidor ligar >/dev/null 2>&1 </dev/null & )
+        fi
+        echo "rede: ligado" ;;
+      *) echo "Use: cel rede mudou (o app Botoes chama a cada troca de rede)"; exit 2 ;;
+    esac ;;
+  ssh) # 29/11/2026: o SSH do celular (sshd so em 127.0.0.1:8022, em segundo plano, fora da aba da IA; o PC entra pelo adb
+    # por qualquer via). Ultima linha: "SSH do celular...: ligado|desligado".
+    # 29/11/2026 (revisao): sempre so em 127.0.0.1 e sem senha (o -o vale mais que o sshd_config); `desligar` grava a marca
+    # ~/.cache/cel-ssh-desligado, que o `cel rede mudou` e o boot (iniciar-a12) respeitam; `ligar`/`reiniciar` a apagam.
+    SSH_MARCA="$HOME/.cache/cel-ssh-desligado"
+    sobe_sshd() { sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no; }
+    case "${2:-status}" in
+      ligar) rm -f "$SSH_MARCA"; pgrep -x sshd >/dev/null 2>&1 || sobe_sshd; sleep 1 ;;
+      reiniciar) rm -f "$SSH_MARCA"; pkill -x sshd 2>/dev/null; sleep 1; sobe_sshd; sleep 1 ;;
+      desligar) mkdir -p "$HOME/.cache"; : > "$SSH_MARCA"; pkill -x sshd 2>/dev/null; sleep 1 ;;
+      status) ;;
+      *) echo "Use: cel ssh ligar|reiniciar|desligar|status"; exit 2 ;;
+    esac
+    if pgrep -x sshd >/dev/null 2>&1; then echo "SSH do celular (127.0.0.1:8022; o PC entra pelo adb): ligado"; else echo "SSH do celular: desligado"; fi ;;
+  vias) # 03/12/2026 (pedido do Rafael: "tudo tem que funcionar via dados moveis, Wi-Fi, ethernet, DMZ, hotspot e cabo USB"):
+    # testa, DESTE celular, cada servico do PC por cada caminho e diz por quais redes o celular esta agora. So abre e fecha
+    # conexao TCP (nada e enviado, nada muda). Rode de novo em outra rede (dados moveis, hotspot) para completar a matriz.
+    # Enderecos: CEL_VIAS_TS (Tailscale), CEL_VIAS_CABO (o PC no cabo da rede/DMZ); 127.0.0.1 = cabo USB (so com adb reverse).
+    # Registro: ~/.cache/cel-vias.log (uma linha por rodada, sem nome de rede).
+    VTS="${CEL_VIAS_TS:-100.64.0.1}"; VCABO="${CEL_VIAS_CABO:-10.0.20.100}"
+    porta_abre() { timeout 3 bash -c ": </dev/tcp/$1/$2" 2>/dev/null; }
+    redes=""
+    for i in /sys/class/net/*; do
+      n="${i##*/}"; [ "$(cat "$i/operstate" 2>/dev/null)" = up ] || continue
+      case "$n" in
+        wlan0) redes="$redes Wi-Fi" ;; swlan0) redes="$redes hotspot-ligado" ;; eth0) redes="$redes cabo-de-rede" ;;
+        rndis0|usb0|ncm0) redes="$redes ancoragem-USB" ;; rmnet*|ccmni[0-9]*) case "$redes" in *dados-moveis*) ;; *) redes="$redes dados-moveis" ;; esac ;;
+      esac
+    done
+    echo "Celular agora em:${redes:- nenhuma rede}"
+    if porta_abre 1.1.1.1 443; then echo "Internet: ok"; else echo "Internet: SEM (rede sem saida ou com login)"; fi
+    printf '%-22s %-11s %-13s %-9s\n' "servico do PC" "Tailscale" "cabo/DMZ" "USB"
+    linha_log="$(date '+%F %T')${redes:- nenhuma}:"
+    for sv in "ponte (Univo):20130" "OmniRoute (IAs):20128" "RDP espelho:3389" "RDP tela extra:3390" "Moonlight/Sunshine:47989" "KDE Connect:1716" "ARENA repasse:55440"; do
+      nome="${sv%:*}"; p="${sv##*:}"; r=""
+      for h in "$VTS" "$VCABO" 127.0.0.1; do
+        # 127.0.0.1: 20128 pode ser do proprio celular (chaveador), 55440 e o repasse daqui e 1716 e o KDE Connect daqui
+        # (medido em 03/12: "ok" sem cabo nenhum): nao provam o cabo
+        case "$h:$p" in 127.0.0.1:20128|127.0.0.1:55440|127.0.0.1:1716) r="$r -"; continue ;; esac
+        if porta_abre "$h" "$p"; then r="$r ok"; else r="$r fechada"; fi
+      done
+      set -- $r
+      printf '%-22s %-11s %-13s %-9s\n' "$nome" "$1" "$2" "$3"
+      linha_log="$linha_log $p=$1/$2/$3"
+    done
+    mkdir -p "$HOME/.cache"; echo "$linha_log" >> "$HOME/.cache/cel-vias.log"
+    echo "(RDP tela extra so abre com 'tela-extra.sh ligar' no PC; USB so com o cabo de dados e adb reverse; cabo/DMZ: o FortiGate hoje bloqueia)" ;;
+  sh) shift; [ $# -gt 0 ] || { echo "Use: cel sh \"comando\""; exit 2; }
+    if pede_root "$*"; then
+      echo "cel sh: comando com root (su, magisk, resetprop) RECUSADO: root e so do Claude local no PC (regra do Rafael)."
+      echo "Peca pela caixa de recados (caixa enviar) o que precisa ser feito com root."; exit 3
+    fi
+    precisa; sh_ "$*" ;;
+  *) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

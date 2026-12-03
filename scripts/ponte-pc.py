@@ -10,6 +10,17 @@ Nao executa comando livre: so as acoes da lista fechada ACOES_PC (ferramenta aca
 Autenticacao: Authorization: Bearer <token> (arquivo do usuario no PC). Protocolo MCP "streamable HTTP" sem sessao em /mcp + REST em /v1.
 Uso: python scripts/ponte-pc.py [--porta 20130] [--base C:\\Projetos\\qwen-celular] [--token-arquivo ~/.ponte-pc/token]
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import argparse
 import hashlib
 import hmac
@@ -19,6 +30,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import socketserver
 import subprocess
 import sys
@@ -30,6 +42,17 @@ from pathlib import Path
 VERSAO = "1.1"
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 PORTA_PADRAO = 20130
+# 29/11/2026 (revisao de seguranca): a porta da PROVA. O ia-do-pc.ps1 publica a 20130 na tailnet (tailscale serve
+# --tcp=20130); se a 20130 respondesse a prova, um app espiao no celular, ocupando 127.0.0.1:20130 quando nao ha adb
+# reverse, repassaria o desafio ao PC pela Tailscale, devolveria a prova certa e receberia o Bearer. Por isso a prova so
+# sai na 20140, que escuta SO em 127.0.0.1 do PC e nunca vai para a tailnet: no celular ela so existe pelo adb reverse
+# (cabo/DMZ). Limite que fica: com o reverse ativo o adbd ocupa a 20140 do celular; sem ele, um espiao pode ocupa-la,
+# mas nao tem de onde tirar a prova. NUNCA publicar a 20140 com tailscale serve.
+PORTA_PROVA_PADRAO = 20140
+# 29/11/2026 (revisao): o `adb-remoto.py garantir` tenta varias vias (connect ate 15 s + getprop 10 s + adb devices, cada);
+# 40 s matava o garantir no meio da 2a via. Ele mesmo nao abre via nova depois de ORCAMENTO_GARANTIR_S (45 s); 120 s
+# cobre esse orcamento mais a ultima tentativa ja comecada (pior caso ~65 s: connect 15 + devices 20 + getprop 10 + disconnect 20).
+MAX_GARANTIR_S = 120
 
 # ------------------------------------------------------------------ limites
 MAX_CORPO = 96 * 1024            # pedido (entrega) maximo
@@ -60,10 +83,10 @@ MAX_PAREAMENTOS_PENDENTES = 5
 URL_PUBLICA_PADRAO = "http://100.64.0.1:20130"     # o PC na Tailscale (IP fixo do aparelho); --url-publica troca
 URL_PUBLICA_OK = re.compile(r"http://[A-Za-z0-9.\-]{1,100}:\d{2,5}")
 TOKEN_OK = re.compile(r"[A-Za-z0-9_\-]{32,128}")
-ARQUIVOS_KIT_CELULAR = {"ia": "bin/ia", "caixa": "bin/caixa", "saida": "bin/saida", "guarda": "bin/guarda", "cel": "bin/cel", "memoria": "bin/memoria", "link": "bin/link", "controle_tv": "bin/controle-tv", "pedidos": "bin/pedidos", "telemetria": "bin/telemetria", "boot": "boot/iniciar-a12", "qwen_md": "QWEN.md", "status_py": "status/status_univo.py", "status_js": "status/status_univo.cjs", "status_json": "status/frases-status.json"}  # o que o instalador leva ao celular
+ARQUIVOS_KIT_CELULAR = {"ia": "bin/ia", "caixa": "bin/caixa", "saida": "bin/saida", "guarda": "bin/guarda", "cel": "bin/cel", "memoria": "bin/memoria", "link": "bin/link", "controle_tv": "bin/controle-tv", "pedidos": "bin/pedidos", "telemetria": "bin/telemetria", "usbc": "bin/usbc", "rede_root": "bin/rede-root", "boot": "boot/iniciar-a12", "qwen_md": "QWEN.md", "status_py": "status/status_univo.py", "status_js": "status/status_univo.cjs", "status_json": "status/frases-status.json"}  # o que o instalador leva ao celular
 # Telemetria de aparelhos (17/11/2026): perfis de hardware/software/rede, SEM dado pessoal, que o celular manda pela Tailscale.
 # A base fica na univo-sync (memoria/telemetria/ esta fora do git); `telemetria resumo` no PC refaz o PERFIS.md.
-TELEMETRIA_DIR = os.environ.get("UNIVO_TELEMETRIA_DIR", r"C:\Projetos\univo-sync\memoria\telemetria\perfis")
+TELEMETRIA_DIR = os.environ.get("UNIVO_TELEMETRIA_DIR", _CAMINHO_PC('Projetos', 'univo-sync', 'memoria', 'telemetria', 'perfis'))
 MAX_PERFIL = 60 * 1024  # o mesmo teto do bin/telemetria (19/11: inventário de PC)
 MAX_PERFIS_POR_HORA = 60
 SECOES_PERFIL = {"univo_telemetria", "id", "quando", "alvo", "origem", "rotulo", "aparelho", "cpu", "memoria", "armazenamento",
@@ -127,6 +150,29 @@ ACOES_PC = {
     "obs-verificar": ("faixa preta na imagem do celular no OBS: mede, corta a tarja, encaixa na tela inteira e confere", "webcam-celular.py", "verificar"),
     "obs-live-iniciar": ("comeca a LIVE no OBS do PC (destino e chave que o Rafael configurou no OBS)", "webcam-celular.py", "live"),
     "obs-live-parar": ("encerra a live", "webcam-celular.py", "parar-live"),
+    # 29/11/2026: botoes do painel rapido do A12 (app Botoes -> Termux `cel pc ACAO`) para os atalhos da area de trabalho
+    "segunda-tela-pc": ("o celular vira monitor extra do PC: liga o Sunshine (depois abra o Moonlight no celular e escolha 'Monitor extra')", "segunda-tela.py", "pc"),
+    "segunda-tela-parar": ("para o Sunshine (fim do monitor extra; nao gasta nada parado)", "segunda-tela.py", "pc-parar"),
+    "segunda-tela-status": ("scrcpy, Sunshine, cabo e monitores do PC (so leitura)", "segunda-tela.py", "status"),
+    "teclado-pc-teclado": ("o teclado do PC digita no celular (janelinha no PC; o mouse fica no PC)", "teclado-pc.py", "teclado"),
+    "teclado-pc-mouse": ("o mouse do PC mexe no celular (Alt esquerdo devolve ao PC)", "teclado-pc.py", "mouse"),
+    "teclado-pc-ambos": ("teclado e mouse do PC no celular", "teclado-pc.py", "ambos"),
+    "teclado-pc-parar": ("fecha o teclado/mouse do PC no celular", "teclado-pc.py", "parar"),
+    "teclado-pc-status": ("diz se o teclado/mouse do PC esta no celular", "teclado-pc.py", "status"),
+    # 02/12/2026: modo jogo do PC (telemetria, antivirus e backups pausados; servidor do celular desligado)
+    "pc-jogo-ligar": ("modo jogo no PC: pausa telemetria, antivirus e backups e desliga o servidor do celular", "modo-jogo-pc.py", "ligar"),
+    "pc-jogo-desligar": ("tira o modo jogo do PC (tudo volta em ate 1 min)", "modo-jogo-pc.py", "desligar"),
+    "pc-jogo-status": ("diz se o modo jogo do PC esta ligado", "modo-jogo-pc.py", "status"),
+    # 02/12/2026: som do PC (JBL, TV sem fio, celular como alto-falante, todos juntos)
+    "pc-som-status": ("saidas de som do PC e qual esta tocando (so leitura)", "som-pc.py"),
+    "pc-som-todos": ("som do PC em todas as saidas ligadas ao mesmo tempo (JBL, TV, celular)", "som-pc.py", "saida", "todos"),
+    "pc-som-jbl": ("som do PC so no headset JBL", "som-pc.py", "saida", "jbl"),
+    "pc-som-tv": ("som do PC so na TV sem fio", "som-pc.py", "saida", "tv"),
+    "pc-som-celular-ligar": ("o celular vira alto-falante do PC (depois: pc-som-todos ou pc-som-celular)", "som-pc.py", "celular", "ligar"),
+    "pc-som-celular": ("som do PC so no celular", "som-pc.py", "saida", "celular"),
+    "pc-som-celular-desligar": ("o celular deixa de ser alto-falante do PC", "som-pc.py", "celular", "desligar"),
+    "pc-suspender": ("suspende o PC em 8 s (o Moonlight ou o ligar-pc acordam); recusa durante copia ou backup", "pc-suspender.py"),
+    "pc-suspender-testar": ("so diz se o PC poderia suspender agora (nao suspende)", "pc-suspender.py", "--testar"),
 }
 MAX_NAVEGADOR_POR_MINUTO = 6                        # a ferramenta navegador_ler abre um navegador sem tela a cada chamada
 
@@ -348,7 +394,9 @@ junta("deny", ["Bash(pkg upgrade*)", "Bash(pkg uninstall*)", "Bash(pkg remove*)"
                "Bash(cel sh cmd package uninstall*)", "Bash(cel sh sm *)", "Bash(cel sh reboot*)", "Bash(cel sh wipe*)",
                "Bash(cel sh rm -rf*)", "Bash(cel sh input keyevent 26*)", "Bash(cel sh input keyevent 223*)", "Bash(cel sh svc power*)",
                # 05/11: o Univo pos o microfone em "sempre" sem pedido e o JBL ficou com som de ligacao
-               "Bash(cel microfone sempre*)", "Bash(cel microfone desligado*)", "Bash(cel sh *mic-bt.modo*)"])
+               "Bash(cel microfone sempre*)", "Bash(cel microfone desligado*)", "Bash(cel sh *mic-bt.modo*)",
+               # 03/12/2026 (auditoria): root e so do Claude local (regra do Rafael); o cel sh tambem recusa no codigo
+               "Bash(su)", "Bash(su *)", "Bash(cel sh su*)", "Bash(cel sh *su -c*)", "Bash(cel sh *magisk*)", "Bash(cel sh *resetprop*)"])
 dados["permissions"] = regras
 ferr = dados.get("tools") if isinstance(dados.get("tools"), dict) else {}
 ferr["approvalMode"] = "yolo"  # sem perguntar (pedido do Rafael, 04/11); o deny acima segue bloqueando
@@ -447,24 +495,30 @@ ponte_instalar() {
   cat > "$B/.telemetria.novo" <<'@@FIM_TEL@@' || cat_falhou=1
 @@TEL@@
 @@FIM_TEL@@
+  cat > "$B/.usbc.novo" <<'@@FIM_USBC@@' || cat_falhou=1
+@@USBC@@
+@@FIM_USBC@@
+  cat > "$B/.rede-root.novo" <<'@@FIM_REDER@@' || cat_falhou=1
+@@REDER@@
+@@FIM_REDER@@
   cat > "$T/.iniciar-a12.novo" <<'@@FIM_BOOT@@' || cat_falhou=1
 @@BOOT@@
 @@FIM_BOOT@@
   cat > "$Q/.QWEN.md.novo" <<'@@FIM_QWEN@@' || cat_falhou=1
 @@QWEN_MD@@
 @@FIM_QWEN@@
-  if [ "$cat_falhou" != 0 ] || [ ! -s "$B/.ia.novo" ] || [ ! -s "$B/.caixa.novo" ] || [ ! -s "$B/.saida.novo" ] || [ ! -s "$B/.guarda.novo" ] || [ ! -s "$B/.cel.novo" ] || [ ! -s "$B/.memoria.novo" ] || [ ! -s "$B/.link.novo" ] || [ ! -s "$B/.controle-tv.novo" ] || [ ! -s "$B/.pedidos.novo" ] || [ ! -s "$B/.telemetria.novo" ] || [ ! -s "$T/.iniciar-a12.novo" ] || [ ! -s "$Q/.QWEN.md.novo" ]; then
+  if [ "$cat_falhou" != 0 ] || [ ! -s "$B/.ia.novo" ] || [ ! -s "$B/.caixa.novo" ] || [ ! -s "$B/.saida.novo" ] || [ ! -s "$B/.guarda.novo" ] || [ ! -s "$B/.cel.novo" ] || [ ! -s "$B/.memoria.novo" ] || [ ! -s "$B/.link.novo" ] || [ ! -s "$B/.controle-tv.novo" ] || [ ! -s "$B/.pedidos.novo" ] || [ ! -s "$B/.telemetria.novo" ] || [ ! -s "$B/.usbc.novo" ] || [ ! -s "$B/.rede-root.novo" ] || [ ! -s "$T/.iniciar-a12.novo" ] || [ ! -s "$Q/.QWEN.md.novo" ]; then
     echo "Nao consegui gravar os arquivos novos (armazenamento cheio?). Nada foi trocado; libere espaco e rode de novo."
-    rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
+    rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
   fi
   for f in "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.link.novo" "$T/.iniciar-a12.novo"; do
-    "$BASH" -n "$f" 2>/dev/null || { echo "O arquivo '$f' chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1; }
+    "$BASH" -n "$f" 2>/dev/null || { echo "O arquivo '$f' chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1; }
   done
-  if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); ast.parse(open(sys.argv[2], encoding="utf-8").read()); ast.parse(open(sys.argv[3], encoding="utf-8").read()); ast.parse(open(sys.argv[4], encoding="utf-8").read())' "$B/.memoria.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" 2>/dev/null; then
-    echo "O arquivo memoria, controle-tv, pedidos ou telemetria chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
+  if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); ast.parse(open(sys.argv[2], encoding="utf-8").read()); ast.parse(open(sys.argv[3], encoding="utf-8").read()); ast.parse(open(sys.argv[4], encoding="utf-8").read()); ast.parse(open(sys.argv[5], encoding="utf-8").read()); ast.parse(open(sys.argv[6], encoding="utf-8").read())' "$B/.memoria.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" 2>/dev/null; then
+    echo "O arquivo memoria, controle-tv, pedidos, telemetria, usbc ou rede-root chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
   fi
 @@BLOCO_TOKEN@@
-  for f in ia caixa saida guarda cel memoria link controle-tv pedidos telemetria; do
+  for f in ia caixa saida guarda cel memoria link controle-tv pedidos telemetria usbc rede-root; do
     [ -e "$A/$f" ] || { [ -e "$B/$f" ] && cp -p "$B/$f" "$A/$f"; }
     chmod 755 "$B/.$f.novo" && mv -f "$B/.$f.novo" "$B/$f" && echo "  [ok]  comando $f instalado em ~/bin" || { echo "  [--]  nao consegui instalar o comando $f"; rm -f "$B/.$f.novo"; erro=1; }
   done
@@ -486,6 +540,15 @@ ponte_instalar() {
       'color11=#FFFFFF' 'color12=#0078D4' 'color13=#FFFFFF' 'color14=#0078D4' 'color15=#FFFFFF' > "$C" \
       && { command -v termux-reload-settings >/dev/null 2>&1 && termux-reload-settings >/dev/null 2>&1; echo "  [ok]  Termux em azul e preto (Univo)"; } \
       || { echo "  [--]  nao consegui aplicar as cores do Termux"; erro=1; }
+  fi
+  # 29/11/2026: os botoes do painel rapido (app Botoes, br.kit.botoes) chamam `cel dev` e `cel pc` pelo RUN_COMMAND do Termux.
+  # So app com a permissao com.termux.permission.RUN_COMMAND concedida (so o Botoes, por adb) consegue; desfazer: apagar a linha.
+  P="$HOME/.termux/termux.properties"
+  if grep -q "^allow-external-apps *= *true" "$P" 2>/dev/null; then echo "  [ok]  Termux aceita os botoes do painel (allow-external-apps)"
+  else mkdir -p "$HOME/.termux"; [ -e "$P" ] && [ ! -e "$A/termux.properties" ] && cp -p "$P" "$A/termux.properties"
+    { [ -e "$P" ] && grep -v "^ *allow-external-apps" "$P"; echo "allow-external-apps = true"; } > "$P.novo" && mv -f "$P.novo" "$P" \
+      && { command -v termux-reload-settings >/dev/null 2>&1 && termux-reload-settings >/dev/null 2>&1; echo "  [ok]  Termux aceita os botoes do painel (allow-external-apps; copia antiga em ~/.qwen/antes-da-ponte)"; } \
+      || { echo "  [--]  nao consegui liberar os botoes do painel no Termux"; rm -f "$P.novo"; erro=1; }
   fi
   if [ -f "$HOME/.bashrc" ] && grep -Eq "^alias (qwen|qp|ql)=" "$HOME/.bashrc"; then
     grep -Ev "^alias (qwen|qp|ql)=" "$HOME/.bashrc" > "$HOME/.bashrc.novo" && mv -f "$HOME/.bashrc.novo" "$HOME/.bashrc" \
@@ -541,7 +604,7 @@ def _carrega_projetos():
     """O `projetos.py` do univo-windows (07/11/2026): a lista fechada dos projetos do Rafael, os limites escritos pelo Claude
     Code e o indice com todo o texto de cada um. Uma fonte so: o univo-android busca e le pela ponte o MESMO indice que o
     univo-windows usa no PC, com as mesmas recusas (segredo, aluno, binario, arquivo que o git nao acompanha)."""
-    caminho = Path(os.environ.get("PONTE_PROJETOS_PY", r"C:\Projetos\univo-windows\bin\projetos.py"))
+    caminho = Path(os.environ.get("PONTE_PROJETOS_PY", _CAMINHO_PC('Projetos', 'univo-windows', 'bin', 'projetos.py')))
     if not caminho.is_file():
         raise ErroPonte(503, "o indice dos projetos nao esta neste PC (falta univo-windows\\bin\\projetos.py)")
     spec = importlib.util.spec_from_file_location("projetos_do_univo", caminho)
@@ -567,7 +630,7 @@ class Ponte:
         self._trava_acao = threading.Lock()
         self._acoes_recentes = []
         self._executa = subprocess.run  # os testes trocam por um falso
-        self.pasta_projetos = Path(os.environ.get("PONTE_PROJETOS", r"C:\Projetos"))  # so os LEIA-ME de cada projeto vao a memoria do Qwen
+        self.pasta_projetos = Path(os.environ.get("PONTE_PROJETOS", _CAMINHO_PC('Projetos')))  # so os LEIA-ME de cada projeto vao a memoria do Qwen
         self._projetos = None  # o projetos.py do univo-windows, carregado na primeira consulta (os testes trocam por um falso)
         self.perfis = Path(TELEMETRIA_DIR)  # os testes trocam por uma pasta temporaria
         self._perfis_recentes = []
@@ -906,7 +969,7 @@ class Ponte:
         textos = self._arquivos_kit_celular()
         versao = self.kit_versao()
         delimitadores = {}
-        for chave, nome in (("ia", "IA"), ("caixa", "CAIXA"), ("saida", "SAIDA"), ("guarda", "GUARDA"), ("cel", "CEL"), ("memoria", "MEM"), ("link", "LINK"), ("controle_tv", "CTV"), ("pedidos", "PED"), ("telemetria", "TEL"), ("boot", "BOOT"), ("qwen_md", "QWEN"), ("status_py", "STPY"), ("status_js", "STJS"), ("status_json", "STJSON"), ("mescla", "PY")):
+        for chave, nome in (("ia", "IA"), ("caixa", "CAIXA"), ("saida", "SAIDA"), ("guarda", "GUARDA"), ("cel", "CEL"), ("memoria", "MEM"), ("link", "LINK"), ("controle_tv", "CTV"), ("pedidos", "PED"), ("telemetria", "TEL"), ("usbc", "USBC"), ("rede_root", "REDER"), ("boot", "BOOT"), ("qwen_md", "QWEN"), ("status_py", "STPY"), ("status_js", "STJS"), ("status_json", "STJSON"), ("mescla", "PY")):
             texto = _MESCLA_PY.rstrip("\n") if chave == "mescla" else textos[chave]
             delim = f"PONTE_FIM_{nome}_{hashlib.sha256(texto.encode('utf-8')).hexdigest()[:8].upper()}"
             if delim in texto.split("\n"):
@@ -915,7 +978,7 @@ class Ponte:
         bloco_env = _BLOCO_TOKEN_NOVO.replace("@@TOKEN@@", token) if token is not None else _BLOCO_TOKEN_JA_TEM  # (nome sem "token = " colado: o varredor de segredos do sync pega)
         valores = {
             "VERSAO": versao, "URL": url, "BLOCO_TOKEN": bloco_env,
-            "IA": textos["ia"], "CAIXA": textos["caixa"], "SAIDA": textos["saida"], "GUARDA": textos["guarda"], "FIM_GUARDA": delimitadores["GUARDA"], "CEL": textos["cel"], "FIM_CEL": delimitadores["CEL"], "MEM": textos["memoria"], "FIM_MEM": delimitadores["MEM"], "LINK": textos["link"], "FIM_LINK": delimitadores["LINK"], "CTV": textos["controle_tv"], "FIM_CTV": delimitadores["CTV"], "PED": textos["pedidos"], "FIM_PED": delimitadores["PED"], "TEL": textos["telemetria"], "FIM_TEL": delimitadores["TEL"], "BOOT": textos["boot"], "QWEN_MD": textos["qwen_md"], "MESCLA_PY": _MESCLA_PY.rstrip("\n"),
+            "IA": textos["ia"], "CAIXA": textos["caixa"], "SAIDA": textos["saida"], "GUARDA": textos["guarda"], "FIM_GUARDA": delimitadores["GUARDA"], "CEL": textos["cel"], "FIM_CEL": delimitadores["CEL"], "MEM": textos["memoria"], "FIM_MEM": delimitadores["MEM"], "LINK": textos["link"], "FIM_LINK": delimitadores["LINK"], "CTV": textos["controle_tv"], "FIM_CTV": delimitadores["CTV"], "PED": textos["pedidos"], "FIM_PED": delimitadores["PED"], "TEL": textos["telemetria"], "FIM_TEL": delimitadores["TEL"], "USBC": textos["usbc"], "FIM_USBC": delimitadores["USBC"], "REDER": textos["rede_root"], "FIM_REDER": delimitadores["REDER"], "BOOT": textos["boot"], "QWEN_MD": textos["qwen_md"], "MESCLA_PY": _MESCLA_PY.rstrip("\n"),
             "FIM_IA": delimitadores["IA"], "FIM_CAIXA": delimitadores["CAIXA"], "FIM_SAIDA": delimitadores["SAIDA"], "FIM_BOOT": delimitadores["BOOT"], "FIM_QWEN": delimitadores["QWEN"], "FIM_PY": delimitadores["PY"],
             "STPY": textos["status_py"], "FIM_STPY": delimitadores["STPY"], "STJS": textos["status_js"], "FIM_STJS": delimitadores["STJS"], "STJSON": textos["status_json"], "FIM_STJSON": delimitadores["STJSON"],
         }
@@ -1026,12 +1089,20 @@ class Ponte:
             descricao, script, *args = ACOES_PC[nome]
             # Sem cabo, o PC alcanca o celular pela Tailscale (porta 5555, autorizada pelo Rafael em 05/11) SO durante a acao.
             remoto = False
-            if not nome.startswith(("ia-pc-", "obs-")):  # obs-*: o webcam-celular.py escolhe cabo, Wi-Fi ou Tailscale e solta sozinho
+            # obs-* e teclado-pc-*: o script escolhe cabo, Wi-Fi ou Tailscale sozinho (o scrcpy do teclado continua depois da acao:
+            # se a ponte soltasse a Tailscale no fim, ele caia); pc-*: nao usa o celular
+            if not nome.startswith(("ia-pc-", "obs-", "teclado-pc-", "pc-")):
                 try:
-                    g = self._executa([sys.executable, "-B", str(self.projeto / "scripts" / "adb-remoto.py"), "garantir"], capture_output=True, text=True,
-                                      timeout=40, cwd=str(self.projeto), stdin=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
-                    remoto = (g.stdout or "").startswith("tailscale-nova")
-                except (OSError, subprocess.TimeoutExpired):
+                    # 29/11/2026: --manter-viva = se o A12 ja esta no adb por uma via sem fio viva, fica com ela mesmo que agora
+                    # haja uma melhor (trocar derrubava o espelho/webcam/teclado que usavam a conexao atual no meio da acao)
+                    g = self._executa([sys.executable, "-B", str(self.projeto / "scripts" / "adb-remoto.py"), "garantir", "--manter-viva"], capture_output=True, text=True,
+                                      timeout=MAX_GARANTIR_S, cwd=str(self.projeto), stdin=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
+                    remoto = ((g.stdout or "").splitlines() or [""])[0].strip().endswith("-nova")  # qualquer via aberta agora (29/11)
+                except subprocess.TimeoutExpired:
+                    # 29/11/2026 (revisao): o garantir foi morto no meio e pode ter deixado um `adb connect` aberto sem
+                    # dizer: o `soltar` do finally (so a conexao de rede; o cabo nunca) fecha o que ficou
+                    remoto = True
+                except OSError:
                     pass
             alvo = str(self.projeto / "scripts" / script)
             cmd = ["pwsh", "-NoProfile", "-File", alvo, *args] if script.endswith(".ps1") else [sys.executable, "-B", alvo, *args]
@@ -1188,8 +1259,12 @@ def _guarda():
     return sys.modules["guarda"]
 
 
-def cria_servidor(ponte, token, porta=PORTA_PADRAO, host="127.0.0.1", log=None, pareamento=None, url_publica=None):
-    """Monta o servidor (nao inicia). token = texto; log = funcao(str) ou None; pareamento = Pareamento (codigos de uso unico) ou None."""
+def cria_servidor(ponte, token, porta=PORTA_PADRAO, host="127.0.0.1", log=None, pareamento=None, url_publica=None, porta_prova=None):
+    """Monta o servidor (nao inicia). token = texto; log = funcao(str) ou None; pareamento = Pareamento (codigos de uso unico) ou None.
+
+    porta_prova (29/11/2026): se dada, monta tambem um 2o servidor na mesma host, com os MESMOS manipuladores, token e
+    limitador (as tentativas erradas somam nas duas portas), em `srv.servidor_prova`. So ele responde a prova do
+    /saude?desafio; quem chama tem de rodar o serve_forever dele tambem."""
     limitador = _Limitador()
     token_b = token.encode("utf-8")
 
@@ -1305,7 +1380,20 @@ def cria_servidor(ponte, token, porta=PORTA_PADRAO, host="127.0.0.1", log=None, 
             caminho, q = url.path, {k: v[0] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
             try:
                 if caminho == "/saude" and metodo == "GET":  # sem token: so diz que esta vivo
-                    return self._envia(200, {"ok": True, "servico": "ponte-pc", "versao": VERSAO})
+                    corpo = {"ok": True, "servico": "ponte-pc", "versao": VERSAO}
+                    # 29/11/2026: prova da ponte. O celular manda ?desafio=<64 hex aleatorios> e so confia na ponte local
+                    # (127.0.0.1:20140 do adb reverse; ate 29/11 era a 20130) se a prova bater: um app qualquer escutando nessa porta do celular nao
+                    # sabe o token e nao consegue responder, entao o Bearer nunca vai para ele. A prova e'
+                    # HMAC-SHA256(chave = token em UTF-8, mensagem = o desafio em texto); o token nunca sai nem vai ao log
+                    # (o _registra corta a query). Sem o parametro, a resposta e' a de sempre (compativel).
+                    # 29/11/2026 (revisao): SO a porta da prova (20140, nunca publicada na tailnet) responde. Na 20130 o
+                    # desafio e ignorado e a resposta e a de sem desafio (o celular cai na Tailscale, sem Bearer local).
+                    desafio = q.get("desafio") if getattr(self.server, "responde_prova", False) else None
+                    if desafio is not None:
+                        if not re.fullmatch(r"[0-9a-fA-F]{64}", desafio):
+                            return self._envia(400, {"erro": "desafio invalido: mande 64 caracteres hexadecimais"})
+                        corpo["prova"] = hmac.new(token_b, desafio.encode("utf-8"), hashlib.sha256).hexdigest()
+                    return self._envia(200, corpo)
                 if caminho.startswith("/p/") and metodo == "GET":  # pareamento: o codigo de uso unico faz o papel do token, uma vez so
                     return self._parear(caminho[3:])
                 if not self._autorizado():
@@ -1402,14 +1490,32 @@ def cria_servidor(ponte, token, porta=PORTA_PADRAO, host="127.0.0.1", log=None, 
 
     class Servidor(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True
-        allow_reuse_address = True
+        # 29/11/2026: no Windows o SO_REUSEADDR deixa DIVIDIR a porta com outro processo (a 20140 era do OmniRoute e o bind
+        # "dava certo"); la a porta fica exclusiva e ocupada = erro na subida. No Linux o REUSEADDR so pula o TIME_WAIT.
+        allow_reuse_address = os.name != "nt"
         request_queue_size = 16
+
+        def server_bind(self):
+            if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+        responde_prova = False  # 29/11/2026: so o servidor da porta da prova liga (abaixo)
 
         def handle_error(self, request, client_address):  # noqa: ARG002 - conexao quebrada pelo cliente: uma linha no log, sem traceback
             if log:
                 log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} conexao encerrada com erro ({client_address[0]})")
 
-    return Servidor((host, porta), Manipulador)
+    srv = Servidor((host, porta), Manipulador)
+    srv.servidor_prova = None
+    if porta_prova is not None:
+        try:
+            sp = Servidor((host, porta_prova), Manipulador)
+        except OSError:
+            srv.server_close()  # nao deixa a 20130 presa se a 20140 nao abriu
+            raise
+        sp.responde_prova = True
+        srv.servidor_prova = sp
+    return srv
 
 
 def le_token(arquivo):
@@ -1425,7 +1531,9 @@ def le_token(arquivo):
 def principal(argv=None):
     ap = argparse.ArgumentParser(description="ponte-pc: MCP + REST do PC para o Qwen do celular (so 127.0.0.1)")
     ap.add_argument("--porta", type=int, default=PORTA_PADRAO)
-    ap.add_argument("--base", default=os.environ.get("PONTE_BASE", r"C:\Projetos\qwen-celular"))
+    ap.add_argument("--porta-prova", type=int, default=PORTA_PROVA_PADRAO,
+                    help="porta SO local (adb reverse do cabo/DMZ) que responde a prova do /saude?desafio; nunca na tailnet")
+    ap.add_argument("--base", default=os.environ.get("PONTE_BASE", _CAMINHO_PC('Projetos', 'qwen-celular')))
     ap.add_argument("--projeto", default=str(RAIZ_PROJETO))
     ap.add_argument("--kit", default=None)
     ap.add_argument("--token-arquivo", default=os.path.join("~", ".ponte-pc", "token"))
@@ -1464,13 +1572,22 @@ def principal(argv=None):
         log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} ERRO AO INICIAR: {e}")
         raise
 
-    srv = cria_servidor(ponte, token, a.porta, "127.0.0.1", log, Pareamento(pasta_pareamento), a.url_publica)
-    log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} INICIO ponte-pc {VERSAO} em 127.0.0.1:{a.porta}")
+    if a.porta_prova == a.porta:
+        raise SystemExit("--porta-prova tem de ser diferente de --porta (a porta da tailnet nunca responde a prova)")
+    try:
+        srv = cria_servidor(ponte, token, a.porta, "127.0.0.1", log, Pareamento(pasta_pareamento), a.url_publica, porta_prova=a.porta_prova)
+    except OSError as e:  # porta ocupada (outra ponte aberta?): fica no log, o pythonw nao tem console
+        log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} ERRO AO INICIAR (portas {a.porta}/{a.porta_prova}): {e}")
+        raise
+    # 29/11/2026: a porta da prova (so 127.0.0.1, so pelo adb reverse) roda numa thread do mesmo processo
+    threading.Thread(target=srv.servidor_prova.serve_forever, name="ponte-prova", daemon=True).start()
+    log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} INICIO ponte-pc {VERSAO} em 127.0.0.1:{a.porta} (prova so em 127.0.0.1:{a.porta_prova})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        srv.servidor_prova.server_close()  # sem shutdown(): ele espera para sempre se a thread ainda nao entrou no laco
         srv.server_close()
     return 0
 

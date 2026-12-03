@@ -5,17 +5,30 @@
 # A chave de assinatura e a senha dela ficam so em C:\Projetos\ferramentas\android-sdk (nunca no git). Sem a chave,
 # um APK novo nao atualiza o instalado: o papel-rolante.py desinstala e instala de novo.
 $ErrorActionPreference = 'Stop'
-$dex = 'C:\Projetos\ferramentas\compilar-dex'
-$sdk = 'C:\Projetos\ferramentas\android-sdk'
-$java = Join-Path $dex 'jdk\bin\java.exe'
-$javac = Join-Path $dex 'jdk\bin\javac.exe'
-$keytool = Join-Path $dex 'jdk\bin\keytool.exe'
-$r8 = Join-Path $dex 'r8.jar'
-$androidJar = Join-Path $sdk 'plat\android-12\android.jar'
-$bt = Join-Path $sdk 'bt\android-14'
-$aapt2 = Join-Path $bt 'aapt2.exe'
-$zipalign = Join-Path $bt 'zipalign.exe'
-$apksigner = Join-Path $bt 'lib\apksigner.jar'
+if (-not $IsLinux) {
+    $dex = 'C:\Projetos\ferramentas\compilar-dex'
+    $sdk = 'C:\Projetos\ferramentas\android-sdk'
+    $java = Join-Path $dex 'jdk\bin\java.exe'
+    $javac = Join-Path $dex 'jdk\bin\javac.exe'
+    $keytool = Join-Path $dex 'jdk\bin\keytool.exe'
+    $r8 = Join-Path $dex 'r8.jar'
+    $androidJar = Join-Path $sdk 'plat\android-12\android.jar'
+    $bt = Join-Path $sdk 'bt\android-14'
+    $aapt2 = Join-Path $bt 'aapt2.exe'
+    $zipalign = Join-Path $bt 'zipalign.exe'
+    $apksigner = Join-Path $bt 'lib\apksigner.jar'
+}
+if ($IsLinux) {   # 30/11/2026: no Linux, JDK 21 do brew e SDK do sdkmanager (ANDROID_HOME); r8.jar e a chave continuam em ferramentas
+    $raizProj = Join-Path $HOME 'Projetos'
+    $dex = Join-Path $raizProj 'ferramentas/compilar-dex'; $sdk = Join-Path $raizProj 'ferramentas/android-sdk'
+    $jh = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { '/home/linuxbrew/.linuxbrew/opt/openjdk@21' }
+    $java = Join-Path $jh 'bin/java'; $javac = Join-Path $jh 'bin/javac'; $keytool = Join-Path $jh 'bin/keytool'
+    $r8 = Join-Path $dex 'r8.jar'
+    $ah = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $HOME '.local/share/android-sdk' }
+    $androidJar = Join-Path $ah 'platforms/android-31/android.jar'
+    $bt = Join-Path $ah 'build-tools/34.0.0'
+    $aapt2 = Join-Path $bt 'aapt2'; $zipalign = Join-Path $bt 'zipalign'; $apksigner = Join-Path $bt 'lib/apksigner.jar'
+}
 foreach ($f in $java, $javac, $keytool, $r8, $androidJar, $aapt2, $zipalign, $apksigner) { if (-not (Test-Path $f)) { throw "falta $f" } }
 
 $chave = Join-Path $sdk 'chave-papel.jks'

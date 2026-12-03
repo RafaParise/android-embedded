@@ -334,6 +334,40 @@ def test_av_mortes_reciclagem_alta_a_partir_de_30(importa_script):
     assert nivel == mod.AT and "reciclagem alta" in texto
 
 
+PS_TERMUX = """ %CPU     TIME USER         ARGS
+ 0.0 00:00:01 u0_a299      com.termux
+ 0.0 00:00:21 u0_a299      bash /data/data/com.termux/files/home/bin/saida laco
+23.6 00:00:00 u0_a299      app_process -Xnoimage-dex2oat / com.termux.termuxam.Am broadcast
+11.0 01:08:32 system       system_server
+"""
+
+
+def test_processo_do_termux_girando_vira_atencao(importa_script):
+    """03/12/2026: o `guarda laco` girou a noite toda (67 min de CPU em 6 h) e a auditoria nao viu."""
+    mod = importa_script("saude.py")
+    assert mod.av_cpu_termux(mod.parse_cpu_termux(PS_TERMUX))[0] == mod.OK  # curto e do sistema nao contam
+    girando = PS_TERMUX + "17.9 01:07:46 u0_a299      bash /data/data/com.termux/files/home/bin/guarda laco\n"
+    achados = mod.parse_cpu_termux(girando)
+    assert achados == [(17.9, 67, "bash /data/data/com.termux/files/home/bin/guarda laco")]
+    nivel, msg = mod.av_cpu_termux(achados)
+    assert nivel == mod.AT and "guarda laco" in msg and "67 min" in msg
+    assert mod.parse_cpu_termux("") == [] and mod.av_cpu_termux(None)[0] == mod.OK
+
+
+def test_wake_lock_preso_por_horas_vira_atencao(importa_script):
+    """03/12/2026: o pulseaudio do Termux segurou 'AudioMix' 6 h (bateria -16%/h) e a auditoria das 03:30 disse SAUDAVEL."""
+    mod = importa_script("saude.py")
+    texto = ("Wake Locks: size=2\n"
+             "  PARTIAL_WAKE_LOCK              'AudioMix' ACQ=-6h17m48s40ms LONG (uid=1041 ws=WorkSource{10299} displayId=-1)\n"
+             "  PARTIAL_WAKE_LOCK              '*job*/x' ACQ=-12s3ms (uid=10187 pid=2184)\n")
+    assert mod.parse_wakelocks(texto) == 2
+    longos = mod.parse_wakelocks_longos(texto)
+    assert longos == [(377, "AudioMix", "10299"), (0, "*job*/x", "10187")]
+    nivel, msg = mod.av_acorda([(10, "gms")], 2, longos)
+    assert nivel == mod.AT and "AudioMix" in msg and "6 h" in msg and "10299" in msg
+    assert mod.av_acorda([(10, "gms")], 2, [(20, "x", "1000")])[0] == mod.OK
+
+
 def test_av_acorda_wifi_firmware_e_apps(importa_script):
     mod = importa_script("saude.py")
     nivel, texto = mod.av_acorda([(160, "android"), (60, "gms"), (7, "cal"), (1, "vending")], 2)
@@ -431,7 +465,7 @@ def test_baixa_manda_so_um_get_com_o_user_agent_que_a_samsung_exige(importa_scri
 
 
 # ------------------------------------------------------------------ main com adb falso
-SOMENTE_LEITURA = re.compile(r"^(getprop |date |dumpsys |cat /proc/|cat /sys/|df |logcat |cmd wifi status$|pm list packages)")
+SOMENTE_LEITURA = re.compile(r"^(getprop |date |dumpsys |cat /proc/|cat /sys/|df |logcat |cmd wifi status$|pm list packages|ps -A -o )")
 VERBOS_PROIBIDOS = re.compile(r"\b(put|set|setprop|settings|disable|enable|install|uninstall|force-stop|kill|compile|trim|reboot|svc|rm|am|input|wm)\b")
 
 
@@ -440,7 +474,8 @@ COMANDOS_PERMITIDOS = {
     "date '+%Y-%m-%d %H:%M:%S'", "dumpsys battery", "dumpsys thermalservice", "cat /proc/meminfo",
     "cat /sys/block/zram0/mm_stat", "cat /proc/pressure/memory", "cat /proc/pressure/cpu", "cat /proc/pressure/io",
     "dumpsys meminfo", "df -k /data", "logcat -b events -d | grep am_kill", "dumpsys alarm | grep wakeups",
-    "dumpsys power | grep 'Wake Locks: size='", "cmd wifi status", "pm list packages --show-versioncode",
+    "dumpsys power | grep -e 'Wake Locks: size=' -e PARTIAL_WAKE_LOCK", "cmd wifi status", "pm list packages --show-versioncode",
+    "ps -A -o %CPU,TIME,USER,ARGS",
 }
 
 
@@ -448,7 +483,7 @@ def _respostas(mod, **mudar):
     amostras = {"modelo": "SM-A125M", "build": "SP1A.210812.016.A125MUBS6CXJ1", "csc": "ZTO", "hora": "2026-11-01 11:00:00",
                 "bateria": BATERIA, "termica": TERMICA, "meminfo": MEMINFO, "zram": MM_STAT, "psi_memory": PSI_MEM, "psi_cpu": PSI_CPU,
                 "psi_io": PSI_IO, "pss": MEMINFO_PSS.replace("749,140K", "149,140K"), "df": DF, "mortes": "", "alarmes": ALARMES,
-                "wakelocks": "  Wake Locks: size=0", "wifi": WIFI, "versoes": VERSOES}
+                "wakelocks": "  Wake Locks: size=0", "wifi": WIFI, "versoes": VERSOES, "cpu_termux": PS_TERMUX}
     amostras.update(mudar)
     return {mod.CMD[k]: v for k, v in amostras.items()}
 
@@ -470,7 +505,7 @@ def test_main_saudavel_so_chama_comandos_de_leitura_e_nao_usa_a_rede(importa_scr
     assert mod.main(["--sem-historico"]) == 0
     saida = capsys.readouterr().out
     assert "SAUDE DO A12 em 01/11/2026 11:00" in saida and "VEREDITO: SAUDAVEL (0 alertas, 0 atencoes)" in saida
-    assert saida.count("[OK     ]") == 9 and "Firmware" not in saida
+    assert saida.count("[OK     ]") == 10 and "Firmware" not in saida
     esperado = set(mod.CMD.values()) - {mod.CMD["build"], mod.CMD["csc"], mod.CMD["versoes"]}
     assert set(chamados) == esperado                                        # nem a mais nem a menos
     # lista LITERAL (nao derivada de mod.CMD): trocar um comando de leitura por outro com verbo diferente reprova aqui

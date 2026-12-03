@@ -135,7 +135,10 @@ def test_girar_mostra_a_contextual_troca_e_apaga_a_linha_ao_parar():
     saida, parar = io.StringIO(), threading.Event()
     t = threading.Thread(target=S.girar, args=("o script deu erro",), kwargs={"saida": saida, "parar": parar, "st": st})
     t.start()
-    time.sleep(0.7)
+    fim = time.monotonic() + 8  # sob carga (suite inteira) 0,7 s fixos nao bastavam: espera as duas frases aparecerem
+    while time.monotonic() < fim and not (any(f + "…" in saida.getvalue() for f in S.frases_da_categoria("erro", cat))
+                                           and any(f + "…" in saida.getvalue() for f in cat["rotacao"])):
+        time.sleep(0.05)
     parar.set()
     t.join(2)
     assert not t.is_alive()   # o laco termina quando pedem para parar

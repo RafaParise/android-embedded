@@ -1,0 +1,859 @@
+#!/data/data/com.termux/files/usr/bin/python3
+"""rede-root - a rede do A12 com ROOT (etapa 2 do memoria/ROOT-PLANO.md). Hoje (01/12/2026) o root AINDA NAO EXISTE:
+sem root so o "medir" funciona por inteiro; o resto diz "precisa de root (etapa 2)" e sai com codigo 3, sem mudar nada.
+
+PADRAO = SIMULACAO: todo comando que muda algo so MOSTRA o que faria; mudar de fato exige --aplicar. Antes de mudar, o
+valor antigo vai para ~/.local/share/rede-root/backup/ (REDE_ROOT_DIR muda a pasta).
+
+  rede-root firewall status                      cadeia "a12emb" (iptables e ip6tables) e os apps bloqueados
+  rede-root firewall bloquear PACOTE [--aplicar] corta a internet de UM app (regra por UID, IPv4 e IPv6)
+  rede-root firewall liberar PACOTE [--aplicar]  devolve a internet ao app            (DESFAZ o bloquear)
+  rede-root firewall salvar                      grava a lista de apps e as regras em arquivo (so le o iptables)
+  rede-root firewall restaurar [--aplicar]       refaz as regras do arquivo salvo (depois de reiniciar o celular)
+  rede-root firewall limpar [--aplicar]          tira a cadeia e o gancho inteiros       (DESFAZ tudo do firewall)
+  rede-root hosts status                         quantos dominios estao bloqueados e por qual modo
+  rede-root hosts aplicar [--bind] [--aplicar]   bloqueia os dominios de hosts-telemetria.txt (modulo hosts do Magisk;
+                                                 --bind = sem modulo, montagem que vale ate reiniciar)
+  rede-root hosts desfazer [--aplicar]           tira o bloco do rede-root do hosts     (DESFAZ o aplicar)
+  rede-root medir [--json] [--sem-gravar]        mede a PROPRIA conexao (funciona sem root) e grava em medidas.jsonl
+  rede-root compartilhar status                  diagnostico do hotspot/USB/Bluetooth e como compartilhar a VPN
+
+Firewall: so a cadeia propria "a12emb", ligada por UMA regra de salto na cadeia "oem_out" (feita pelo Android para isso;
+sem ela, no topo do OUTPUT). Nao toca nas cadeias do sistema, do netd nem da Tailscale (ts-*). Nunca bloqueia os
+protegidos (lista do lote-pacotes.py e do CLAUDE.md), a Tailscale, o Termux, o gms/Play, telefone/SMS, UID de sistema
+(< 10000) nem app que divide o UID com um protegido. Regras de iptables somem ao reiniciar: "firewall restaurar --aplicar".
+Hosts: a lista recusa dominio essencial (gov.br, SED/Sala do Futuro, bancos, Play, login do Wi-Fi da escola, Tailscale);
+se um so cair nessa regra, nada e aplicado.
+Medir: SO a propria conexao (interface, IP local, gateway, RSSI e velocidade do link, latencia ao gateway e a 1.1.1.1,
+tempo de DNS, portal cativo pelo generate_204). Nada de varrer a rede, capturar trafego de outros, ARP scan nem
+contornar o filtro da SEDUC. Nome da rede (SSID/BSSID) e MAC nunca sao gravados.
+
+DESFAZER: firewall -> "rede-root firewall limpar --aplicar" (ou liberar PACOTE --aplicar; reiniciar tambem limpa);
+hosts -> "rede-root hosts desfazer --aplicar" (no modo --bind, reiniciar tambem desfaz); copias em backup/.
+Saida: 0 ok, 1 erro/nada feito, 2 uso errado ou recusado, 3 precisa de root (etapa 2).
+Variaveis (opcionais): REDE_ROOT_DIR, REDE_ROOT_SU, REDE_ROOT_LISTA, REDE_ROOT_MODULO, REDE_ROOT_HOSTS_SISTEMA,
+REDE_ROOT_BIND_ARQ, REDE_ROOT_DNS_ALVO, REDE_ROOT_PORTAL_URL, REDE_ESCOLA_REDES (padrao 172.30.), REDE_ROOT_IFACES.
+"""
+import datetime
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+CADEIA = "a12emb"
+INICIO = "# a12emb-inicio (rede-root hosts; desfazer: rede-root hosts desfazer --aplicar)"
+FIM = "# a12emb-fim"
+BINS = ("iptables", "ip6tables")
+
+# Mesma lista do scripts/lote-pacotes.py (PROTEGIDOS) + o que a regra do firewall acrescenta (CLAUDE.md e ROOT-PLANO)
+PROTEGIDOS = [r"^com\.android\.", r"^com\.google\.android\.gms", r"webview", r"knox", r"launcher", r"inputmethod",
+              r"honeyboard", r"dialer", r"incallui", r"telephony", r"telecom", r"messag", r"contacts", r"systemui",
+              r"^com\.osp\.app\.signin", r"gallery3d", r"myfiles", r"app\.camera", r"^android$", r"appsedge",
+              # acrescimos do firewall
+              r"tailscale", r"termux", r"vending", r"^com\.google\.android\.gsf", r"kgclient", r"bips",
+              r"\bsms\b|\.sms|mms", r"phone", r"^com\.samsung\.android\.providers", r"^com\.sec\.android\.provider",
+              r"^br\.gov\.", r"\.gov\.", r"govbr", r"seduc", r"educacao", r"salafuturo|saladofuturo", r"openvpn"]
+
+# Dominios que o hosts NUNCA pode bloquear (sufixo = o proprio e todos os subdominios; exato = so ele)
+SUFIXOS_ESSENCIAIS = ("gov.br", "edu.br", "santander.com.br", "bb.com.br", "itau.com.br", "bradesco.com.br",
+                      "nubank.com.br", "inter.co", "bancointer.com.br", "c6bank.com.br", "picpay.com", "mercadopago.com",
+                      "caixa.gov.br", "tailscale.com", "tailscale.io", "ts.net", "whatsapp.net", "whatsapp.com",
+                      "microsoftonline.com", "live.com", "office.com", "office365.com", "f-droid.org", "termux.dev",
+                      "github.com", "githubusercontent.com", "fortinet.com", "fortinet.net", "fortiguard.com",
+                      "ospserver.net", "samsungdm.com", "samsungosp.com", "gvt1.com", "gvt2.com", "ggpht.com")
+EXATOS_ESSENCIAIS = ("google.com", "www.google.com", "play.google.com", "play.googleapis.com", "accounts.google.com",
+                     "android.clients.google.com", "android.googleapis.com", "googleapis.com", "www.googleapis.com",
+                     "gstatic.com", "www.gstatic.com", "fonts.gstatic.com", "connectivitycheck.gstatic.com",
+                     "connectivitycheck.android.com", "clients1.google.com", "clients3.google.com", "mtalk.google.com",
+                     "fcm.googleapis.com", "firebaseinstallations.googleapis.com", "firebaseremoteconfig.googleapis.com",
+                     "samsung.com", "www.samsung.com", "account.samsung.com", "facebook.com", "www.facebook.com",
+                     "graph.facebook.com", "instagram.com", "www.instagram.com")
+PALAVRAS_ESSENCIAIS = ("salafuturo", "saladofuturo", "seduc", "educacao", "escola", "banco", "bank", "captive",
+                       "portal", "login", "auth", "knox", "fota", "tailscale", "whatsapp")
+ROTULOS_ESSENCIAIS = ("gov", "pix", "sed", "sso", "edu")   # so como rotulo inteiro (pixel.* nao e pix)
+
+RE_PACOTE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
+RE_DOMINIO = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+RE_MAC = re.compile(r"\b[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\b")
+
+
+# ---------------------------------------------------------------- utilidades
+def pasta(*partes):
+    base = os.environ.get("REDE_ROOT_DIR") or os.path.join(os.path.expanduser("~"), ".local", "share", "rede-root")
+    d = os.path.join(base, *partes)
+    os.makedirs(d, exist_ok=True)
+    try:
+        os.chmod(base, 0o700)
+    except OSError:
+        pass
+    return d
+
+
+def agora():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def carimbo():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+def rodar(cmd, entrada=None, tempo=30):
+    try:
+        r = subprocess.run(cmd, input=entrada, capture_output=True, text=True, timeout=tempo)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    except OSError as e:
+        return 126, str(e)
+
+
+def su_bin():
+    return os.environ.get("REDE_ROOT_SU", "su")
+
+
+_ROOT = None
+
+
+def tem_root():
+    global _ROOT
+    if _ROOT is None:
+        if not shutil.which(su_bin()):
+            _ROOT = False
+        else:
+            rc, out = rodar([su_bin(), "-c", "id"], tempo=20)
+            _ROOT = rc == 0 and "uid=0" in out
+    return _ROOT
+
+
+def como_root(cmd, entrada=None, mm=False, tempo=30):
+    return rodar([su_bin()] + (["-mm"] if mm else []) + ["-c", cmd], entrada, tempo)
+
+
+def precisa_root(o_que):
+    print(f"{o_que}: precisa de root (etapa 2). Aqui o su foi negado: o A12 TEM root desde 02/12, mas o Termux fica sem ele\n"
+          "de proposito (o Univo roda sem perguntar; root e so do Claude local, regra do Rafael). Nada foi mudado.\n"
+          "Para fazer: peca pela caixa de recados (caixa enviar) ou rode no PC.")
+    print("Plano: memoria/ROOT-PLANO.md. Sem root so 'rede-root medir' funciona por inteiro.")
+    return 3
+
+
+def ler_json(caminho, padrao):
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return padrao
+
+
+def gravar_json(caminho, dado):
+    tmp = caminho + ".novo"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dado, f, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(tmp, caminho)
+
+
+# ---------------------------------------------------------------- firewall
+def protegido(pacote):
+    return any(re.search(rx, pacote, re.I) for rx in PROTEGIDOS)
+
+
+def arq_estado():
+    return os.path.join(pasta(), "firewall.json")
+
+
+def arq_salvo():
+    return os.path.join(pasta(), "firewall-salvo.json")
+
+
+def ipt(binario, *args):
+    return como_root(shlex.join([binario, "-w", *args]))
+
+
+def pacotes_uid():
+    rc, out = como_root("pm list packages -U")
+    mapa = {}
+    for linha in out.splitlines():
+        m = re.match(r"package:(\S+)\s+uid:(\d+)", linha.strip())
+        if m:
+            mapa[m.group(1)] = int(m.group(2))
+    return mapa
+
+
+def regra_uid(uid):
+    return ["-m", "owner", "--uid-owner", str(uid), "-j", "REJECT"]
+
+
+def cadeia_existe(b, cadeia):
+    return ipt(b, "-L", cadeia, "-n")[0] == 0
+
+
+def pai_do_gancho(b):
+    return "oem_out" if cadeia_existe(b, "oem_out") else "OUTPUT"
+
+
+def plano_cadeia(b):
+    """Comandos para a cadeia propria existir e estar ligada (so leituras aqui)."""
+    cmds = []
+    if not cadeia_existe(b, CADEIA):
+        cmds.append((b, ["-N", CADEIA]))
+    pai = pai_do_gancho(b)
+    if ipt(b, "-C", pai, "-j", CADEIA)[0] != 0:
+        cmds.append((b, ["-A" if pai == "oem_out" else "-I", pai, "-j", CADEIA]))
+    return cmds
+
+
+def executar(cmds, aplicar):
+    if not cmds:
+        print("Nada a mudar: ja esta assim.")
+        return 0
+    if not aplicar:
+        print("SIMULACAO (nada foi mudado). Com --aplicar rodaria, como root:")
+        for b, a in cmds:
+            print("  " + shlex.join([b, "-w", *a]))
+        return 0
+    for b, a in cmds:
+        rc, out = ipt(b, *a)
+        if rc != 0:
+            print(f"FALHOU: {shlex.join([b, *a])}: {out.strip()[:200]}")
+            print("Para voltar ao que era: rede-root firewall limpar --aplicar (e restaurar --aplicar se preciso).")
+            return 1
+    return 0
+
+
+def backup_firewall():
+    partes = []
+    for b in BINS:
+        partes.append(f"### {b} -S {CADEIA}\n" + ipt(b, "-S", CADEIA)[1])
+    partes.append("### firewall.json\n" + json.dumps(ler_json(arq_estado(), {}), ensure_ascii=False))
+    caminho = os.path.join(pasta("backup"), f"firewall-{carimbo()}.rules")
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write("\n".join(partes) + "\n")
+    return caminho
+
+
+def recusa_pacote(pacote):
+    if not RE_PACOTE.match(pacote or ""):
+        print(f"Nome de pacote invalido: {pacote!r} (ex.: org.exemplo.app).")
+        return 2
+    if protegido(pacote):
+        print(f"RECUSADO: {pacote} e protegido (sistema, Tailscale, Termux, gms/Play, telefone/SMS, gov/escola).")
+        return 2
+    return 0
+
+
+def fw_bloquear(pacote, aplicar):
+    rc = recusa_pacote(pacote)
+    if rc:
+        return rc
+    if not tem_root():
+        return precisa_root("firewall bloquear")
+    mapa = pacotes_uid()
+    if pacote not in mapa:
+        print(f"{pacote} nao esta instalado (pm list packages -U).")
+        return 1
+    uid = mapa[pacote]
+    if uid < 10000:
+        print(f"RECUSADO: {pacote} usa o UID {uid}, de sistema (< 10000).")
+        return 2
+    vizinhos = sorted(p for p, u in mapa.items() if u == uid and p != pacote)
+    if any(protegido(p) for p in vizinhos):
+        print(f"RECUSADO: o UID {uid} de {pacote} e dividido com um app protegido ({len(vizinhos)} app(s) no mesmo UID).")
+        return 2
+    cmds = []
+    for b in BINS:
+        cmds += plano_cadeia(b)
+        if ipt(b, "-C", CADEIA, *regra_uid(uid))[0] != 0:
+            cmds.append((b, ["-A", CADEIA, *regra_uid(uid)]))
+    if vizinhos:
+        print(f"Atencao: o UID {uid} tambem e de: {', '.join(vizinhos)} (ficam bloqueados juntos).")
+    if aplicar and cmds:
+        print("Copia de antes: " + backup_firewall())
+    rc = executar(cmds, aplicar)
+    if aplicar and rc == 0:
+        est = ler_json(arq_estado(), {})
+        est.setdefault("pacotes", {})[pacote] = uid
+        est["atualizado"] = agora()
+        gravar_json(arq_estado(), est)
+        print(f"{pacote} (UID {uid}) BLOQUEADO. Desfazer: rede-root firewall liberar {pacote} --aplicar")
+    return rc
+
+
+def fw_liberar(pacote, aplicar):
+    if not RE_PACOTE.match(pacote or ""):
+        print(f"Nome de pacote invalido: {pacote!r}.")
+        return 2
+    if not tem_root():
+        return precisa_root("firewall liberar")
+    est = ler_json(arq_estado(), {})
+    uid = est.get("pacotes", {}).get(pacote)
+    if uid is None:
+        uid = pacotes_uid().get(pacote)
+    if uid is None:
+        print(f"{pacote}: nao esta na lista do rede-root nem instalado; nada a liberar.")
+        return 1
+    cmds = [(b, ["-D", CADEIA, *regra_uid(uid)]) for b in BINS if ipt(b, "-C", CADEIA, *regra_uid(uid))[0] == 0]
+    if aplicar and cmds:
+        print("Copia de antes: " + backup_firewall())
+    rc = executar(cmds, aplicar)
+    if aplicar and rc == 0:
+        est.setdefault("pacotes", {}).pop(pacote, None)
+        est["atualizado"] = agora()
+        gravar_json(arq_estado(), est)
+        print(f"{pacote} LIBERADO. Desfazer: rede-root firewall bloquear {pacote} --aplicar")
+    return rc
+
+
+def fw_status():
+    if not tem_root():
+        return precisa_root("firewall status")
+    for b in BINS:
+        if not cadeia_existe(b, CADEIA):
+            print(f"{b}: cadeia {CADEIA} nao existe (nada bloqueado)")
+            continue
+        pai = pai_do_gancho(b)
+        ligado = ipt(b, "-C", pai, "-j", CADEIA)[0] == 0
+        regras = [l for l in ipt(b, "-S", CADEIA)[1].splitlines() if l.startswith("-A ")]
+        print(f"{b}: cadeia {CADEIA} com {len(regras)} regra(s); gancho em {pai}: {'ligado' if ligado else 'DESLIGADO'}")
+    pac = ler_json(arq_estado(), {}).get("pacotes", {})
+    print("Bloqueados pelo rede-root: " + (", ".join(f"{p} (UID {u})" for p, u in sorted(pac.items())) or "nenhum"))
+    if os.path.exists(arq_salvo()):
+        print("Salvo em: " + arq_salvo())
+    return 0
+
+
+def fw_salvar():
+    if not tem_root():
+        return precisa_root("firewall salvar")
+    est = ler_json(arq_estado(), {})
+    dado = {"quando": agora(), "pacotes": est.get("pacotes", {}),
+            "regras": {b: ipt(b, "-S", CADEIA)[1] for b in BINS}}
+    gravar_json(arq_salvo(), dado)
+    print(f"Salvo: {len(dado['pacotes'])} app(s) em {arq_salvo()} (so leu o iptables; nada mudou no celular).")
+    return 0
+
+
+def fw_restaurar(aplicar):
+    if not tem_root():
+        return precisa_root("firewall restaurar")
+    salvo = ler_json(arq_salvo(), None) or ler_json(arq_estado(), None)
+    if not salvo or not salvo.get("pacotes"):
+        print("Nada salvo para restaurar (use 'rede-root firewall salvar' depois de bloquear).")
+        return 1
+    mapa = pacotes_uid()
+    novos = {}
+    for p in sorted(salvo["pacotes"]):
+        if protegido(p) or not RE_PACOTE.match(p):
+            print(f"Pulado (protegido ou invalido): {p}")
+        elif p not in mapa:
+            print(f"Pulado (nao instalado agora): {p}")
+        elif mapa[p] < 10000 or any(protegido(q) for q, u in mapa.items() if u == mapa[p]):
+            print(f"Pulado (UID de sistema ou dividido com protegido): {p}")
+        else:
+            novos[p] = mapa[p]   # o UID e lido de novo: reinstalar o app muda o UID
+    cmds = []
+    for b in BINS:
+        cmds += plano_cadeia(b)
+        cmds.append((b, ["-F", CADEIA]))
+        cmds += [(b, ["-A", CADEIA, *regra_uid(u)]) for u in sorted(set(novos.values()))]
+    if aplicar:
+        print("Copia de antes: " + backup_firewall())
+    rc = executar(cmds, aplicar)
+    if aplicar and rc == 0:
+        gravar_json(arq_estado(), {"pacotes": novos, "atualizado": agora()})
+        print(f"Restaurado: {len(novos)} app(s). Desfazer: rede-root firewall limpar --aplicar")
+    return rc
+
+
+def fw_limpar(aplicar):
+    if not tem_root():
+        return precisa_root("firewall limpar")
+    cmds = []
+    for b in BINS:
+        if not cadeia_existe(b, CADEIA):
+            continue
+        for pai in ("oem_out", "OUTPUT"):
+            if ipt(b, "-C", pai, "-j", CADEIA)[0] == 0:
+                cmds.append((b, ["-D", pai, "-j", CADEIA]))
+        cmds += [(b, ["-F", CADEIA]), (b, ["-X", CADEIA])]
+    if aplicar and cmds:
+        print("Copia de antes: " + backup_firewall())
+    rc = executar(cmds, aplicar)
+    if aplicar and rc == 0:
+        est = ler_json(arq_estado(), {})
+        est["pacotes"] = {}
+        est["atualizado"] = agora()
+        gravar_json(arq_estado(), est)
+        print("Firewall do rede-root removido. A lista salva continua em firewall-salvo.json (restaurar --aplicar).")
+    return rc
+
+
+# ---------------------------------------------------------------- hosts
+def lista_caminho():
+    env = os.environ.get("REDE_ROOT_LISTA")
+    if env:
+        return env
+    aqui = os.path.dirname(os.path.realpath(__file__))
+    for c in (os.path.join(os.path.expanduser("~"), ".config", "rede-root", "hosts-telemetria.txt"),
+              os.path.join(aqui, "..", "share", "hosts-telemetria.txt"),
+              os.path.join(aqui, "..", "..", "root", "hosts-telemetria.txt")):
+        if os.path.isfile(c):
+            return os.path.normpath(c)
+    return os.path.join(os.path.expanduser("~"), ".config", "rede-root", "hosts-telemetria.txt")
+
+
+def essencial(dominio):
+    d = dominio.lower().rstrip(".")
+    if d in EXATOS_ESSENCIAIS:
+        return "dominio essencial"
+    for s in SUFIXOS_ESSENCIAIS:
+        if d == s or d.endswith("." + s):
+            return f"essencial ({s})"
+    for p in PALAVRAS_ESSENCIAIS:
+        if p in d:
+            return f"palavra protegida ({p})"
+    for r in re.split(r"[.-]", d):
+        if r in ROTULOS_ESSENCIAIS:
+            return f"rotulo protegido ({r})"
+    return None
+
+
+def validar_lista(texto):
+    """Devolve (dominios, erros). Cada dominio precisa de um bloco '# FONTE:' antes dele."""
+    dominios, erros, fonte = [], [], False
+    for n, linha in enumerate(texto.splitlines(), 1):
+        l = linha.strip()
+        if not l:
+            continue
+        if l.startswith("#"):
+            if l.upper().startswith("# FONTE:"):
+                fonte = True
+            continue
+        d = l.lower()
+        if not RE_DOMINIO.match(d) or not re.search(r"[a-z]", d.rsplit(".", 1)[-1]):
+            erros.append(f"linha {n}: nao e dominio: {l[:60]!r}")
+        elif not fonte:
+            erros.append(f"linha {n}: {d} sem bloco '# FONTE:' antes")
+        elif essencial(d):
+            erros.append(f"linha {n}: {d} e {essencial(d)}; nao pode ser bloqueado")
+        elif d not in dominios:
+            dominios.append(d)
+    return dominios, erros
+
+
+def tirar_bloco(texto):
+    fora, dentro = [], False
+    for linha in texto.splitlines(keepends=True):
+        if linha.startswith("# a12emb-inicio"):
+            dentro = True
+        elif dentro and linha.startswith(FIM):
+            dentro = False
+        elif not dentro:
+            fora.append(linha)
+    return "".join(fora)
+
+
+def montar_hosts(base, dominios):
+    base = base.rstrip("\n")
+    corpo = "".join(f"0.0.0.0 {d}\n" for d in dominios)
+    return (base + "\n" if base else "") + INICIO + "\n" + corpo + FIM + "\n"
+
+
+def dominios_no_bloco(texto):
+    n, dentro = 0, False
+    for linha in texto.splitlines():
+        if linha.startswith("# a12emb-inicio"):
+            dentro = True
+        elif linha.startswith(FIM):
+            dentro = False
+        elif dentro and linha.startswith("0.0.0.0 "):
+            n += 1
+    return n
+
+
+def modulo():
+    return os.environ.get("REDE_ROOT_MODULO", "/data/adb/modules/hosts")
+
+
+def hosts_sistema():
+    return os.environ.get("REDE_ROOT_HOSTS_SISTEMA", "/system/etc/hosts")
+
+
+def arq_bind():
+    return os.environ.get("REDE_ROOT_BIND_ARQ", "/data/adb/a12emb/hosts")
+
+
+def arq_hosts_estado():
+    return os.path.join(pasta(), "hosts.json")
+
+
+def ler_root(caminho):
+    rc, out = como_root("cat " + shlex.quote(caminho))
+    return out if rc == 0 else None
+
+
+def gravar_root(caminho, texto, mm=False):
+    # "cat >" grava no MESMO arquivo (mesmo inode): a montagem do modulo do Magisk ve a mudanca sem reiniciar
+    return como_root("cat > " + shlex.quote(caminho), entrada=texto, mm=mm)[0] == 0
+
+
+def guardar_copia(nome, texto):
+    caminho = os.path.join(pasta("backup"), f"{nome}-{carimbo()}.txt")
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write(texto)
+    return caminho
+
+
+def hosts_aplicar(aplicar, bind):
+    lista = lista_caminho()
+    try:
+        with open(lista, encoding="utf-8") as f:
+            dominios, erros = validar_lista(f.read())
+    except OSError:
+        print(f"Lista nao encontrada: {lista} (copie scripts/root/hosts-telemetria.txt para la ou use REDE_ROOT_LISTA).")
+        return 1
+    if erros:
+        print("RECUSADO: a lista tem problema; NADA foi aplicado:")
+        for e in erros[:20]:
+            print("  " + e)
+        return 2
+    if not dominios:
+        print("A lista esta vazia; nada a fazer.")
+        return 1
+    if not tem_root():
+        return precisa_root("hosts aplicar")
+    alvo_mod = os.path.join(modulo(), "system", "etc", "hosts")
+    if como_root("test -f " + shlex.quote(alvo_mod))[0] == 0:
+        modo, alvo = "modulo", alvo_mod
+        atual = ler_root(alvo)
+    elif bind:
+        modo, alvo = "bind", arq_bind()
+        atual = ler_root(hosts_sistema())
+    else:
+        print("O modulo de hosts do Magisk nao existe. Ative no app Magisk > Configuracoes > 'Hosts sem sistema'")
+        print("(Systemless hosts), reinicie e rode de novo; ou use --bind (montagem que vale so ate reiniciar).")
+        return 1
+    if atual is None:
+        print("Nao consegui ler o hosts atual; nada foi mudado.")
+        return 1
+    novo = montar_hosts(tirar_bloco(atual), dominios)
+    if not aplicar:
+        print(f"SIMULACAO (nada foi mudado): {len(dominios)} dominio(s) de {lista}")
+        print(f"  modo {modo}: gravaria {alvo}" + (f" e montaria sobre {hosts_sistema()}" if modo == "bind" else ""))
+        for d in dominios[:5]:
+            print(f"  0.0.0.0 {d}")
+        print("Para aplicar: rede-root hosts aplicar" + (" --bind" if modo == "bind" else "") + " --aplicar")
+        return 0
+    copia = guardar_copia("hosts-antes", atual)
+    print("Copia de antes: " + copia)
+    if modo == "modulo":
+        ok = gravar_root(alvo, novo)
+    else:
+        pastab = os.path.dirname(alvo)
+        ok = como_root("mkdir -p " + shlex.quote(pastab))[0] == 0 and gravar_root(alvo, novo)
+        if ok:
+            como_root("chmod 644 " + shlex.quote(alvo) + "; chcon u:object_r:system_file:s0 " + shlex.quote(alvo))
+            como_root("umount " + shlex.quote(hosts_sistema()), mm=True)   # se ja houver uma montagem nossa, sai antes
+            ok = como_root(f"mount -o bind {shlex.quote(alvo)} {shlex.quote(hosts_sistema())}", mm=True)[0] == 0
+    if not ok:
+        print("FALHOU ao gravar o hosts. O antigo esta em " + copia)
+        return 1
+    gravar_json(arq_hosts_estado(), {"modo": modo, "alvo": alvo, "quando": agora(), "dominios": len(dominios),
+                                     "copia": copia})
+    print(f"Hosts APLICADO ({modo}): {len(dominios)} dominio(s) bloqueados.")
+    print("Desfazer: rede-root hosts desfazer --aplicar")
+    return 0
+
+
+def hosts_desfazer(aplicar):
+    if not tem_root():
+        return precisa_root("hosts desfazer")
+    est = ler_json(arq_hosts_estado(), {})
+    modo = est.get("modo") or "modulo"
+    if modo == "bind":
+        if not aplicar:
+            print(f"SIMULACAO: desmontaria {hosts_sistema()} (umount, como root). Use --aplicar.")
+            return 0
+        rc = como_root("umount " + shlex.quote(hosts_sistema()), mm=True)[0]
+        if rc != 0:
+            print("umount falhou (talvez ja desfeito ou o celular reiniciou).")
+        if os.path.exists(arq_hosts_estado()):
+            os.remove(arq_hosts_estado())
+        print("Hosts de volta ao original do sistema.")
+        return 0
+    alvo = est.get("alvo") or os.path.join(modulo(), "system", "etc", "hosts")
+    atual = ler_root(alvo)
+    if atual is None:
+        print(f"Nao consegui ler {alvo}; nada foi mudado.")
+        return 1
+    n = dominios_no_bloco(atual)
+    if not n and "# a12emb-inicio" not in atual:
+        print("Nao ha bloco do rede-root no hosts; nada a desfazer.")
+        return 0
+    if not aplicar:
+        print(f"SIMULACAO: tiraria {n} dominio(s) (o bloco a12emb) de {alvo}. Use --aplicar.")
+        return 0
+    print("Copia de antes: " + guardar_copia("hosts-desfazer", atual))
+    if not gravar_root(alvo, tirar_bloco(atual)):
+        print("FALHOU ao gravar o hosts.")
+        return 1
+    if os.path.exists(arq_hosts_estado()):
+        os.remove(arq_hosts_estado())
+    print(f"Hosts DESFEITO: {n} dominio(s) liberados. Refazer: rede-root hosts aplicar --aplicar")
+    return 0
+
+
+def hosts_status():
+    try:
+        with open(hosts_sistema(), encoding="utf-8", errors="replace") as f:
+            ativo = dominios_no_bloco(f.read())
+        print(f"{hosts_sistema()}: {ativo} dominio(s) do rede-root em vigor")
+    except OSError:
+        print(f"{hosts_sistema()}: nao consegui ler")
+    est = ler_json(arq_hosts_estado(), {})
+    if est:
+        print(f"Aplicado em {est.get('quando')} pelo modo {est.get('modo')} ({est.get('dominios')} dominios)")
+    if not tem_root():
+        return precisa_root("hosts status (modulo do Magisk)")
+    tem_mod = como_root("test -f " + shlex.quote(os.path.join(modulo(), "system", "etc", "hosts")))[0] == 0
+    print("Modulo hosts do Magisk: " + ("presente" if tem_mod else "ausente (Magisk > Configuracoes > Hosts sem sistema)"))
+    return 0
+
+
+# ---------------------------------------------------------------- medir
+def media_ping(texto):
+    m = re.search(r"=\s*[\d.]+/([\d.]+)/", texto)
+    return float(m.group(1)) if m else None
+
+
+def perda_ping(texto):
+    m = re.search(r"([\d.]+)% packet loss", texto)
+    return float(m.group(1)) if m else None
+
+
+def ler_wifi_dumpsys(texto):
+    """So RSSI, velocidade, frequencia e padrao do mWifiInfo; SSID, BSSID e MAC NUNCA saem daqui."""
+    linha = next((l for l in texto.splitlines() if "mWifiInfo" in l), "")
+    if not linha:
+        return None
+    def num(rx):
+        m = re.search(rx, linha)
+        return int(m.group(1)) if m else None
+    return {"rssi": num(r"RSSI: (-?\d+)"), "link_mbps": num(r"Link speed: (\d+)Mbps"),
+            "freq_mhz": num(r"Frequency: (\d+)MHz"), "padrao": num(r"Wi-Fi standard: (\d+)")}
+
+
+def ler_wifi_termux_api(texto):
+    try:
+        d = json.loads(texto)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    return {"rssi": d.get("rssi"), "link_mbps": d.get("link_speed_mbps"), "freq_mhz": d.get("frequency_mhz"),
+            "padrao": None}
+
+
+def tipo_rede(iface):
+    if not iface:
+        return "desconhecida"
+    for prefixo, nome in (("wlan", "wifi"), ("eth", "cabo"), ("ccmni", "dados"), ("rmnet", "dados"), ("tun", "vpn")):
+        if iface.startswith(prefixo):
+            return nome
+    return "outra"
+
+
+def rota():
+    """(interface, ip_local, gateway, vpn) da rede de baixo, so com 'ip' (sem root)."""
+    rc, out = rodar(["ip", "route", "get", "1.1.1.1"], tempo=10)
+    dev = re.search(r"\bdev (\S+)", out) if rc == 0 else None
+    src = re.search(r"\bsrc (\S+)", out) if rc == 0 else None
+    via = re.search(r"\bvia (\S+)", out) if rc == 0 else None
+    iface, ip, gw = (dev.group(1) if dev else None), (src.group(1) if src else None), (via.group(1) if via else None)
+    vpn = bool(iface and iface.startswith("tun"))
+    if vpn or not gw:
+        rc2, todas = rodar(["ip", "route", "show", "table", "all"], tempo=10)
+        candidatos = re.findall(r"^default via (\S+) dev (\S+)", todas, re.M) if rc2 == 0 else []
+        candidatos = [c for c in candidatos if not c[1].startswith("tun")]
+        candidatos.sort(key=lambda c: 0 if c[1].startswith("wlan") else 1 if c[1].startswith("eth") else 2)
+        if candidatos:
+            gw, iface = candidatos[0]
+            rc3, a = rodar(["ip", "-4", "addr", "show", "dev", iface], tempo=10)
+            m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", a) if rc3 == 0 else None
+            ip = m.group(1) if m else ip
+    return iface, ip, gw, vpn
+
+
+def medir_wifi():
+    rc, out = rodar(["dumpsys", "wifi"], tempo=20)
+    if rc == 0 and "Permission Denial" not in out:
+        w = ler_wifi_dumpsys(out)
+        if w:
+            return w, "dumpsys"
+    if tem_root():
+        rc, out = como_root("dumpsys wifi")
+        w = ler_wifi_dumpsys(out) if rc == 0 else None
+        if w:
+            return w, "dumpsys(root)"
+    rc, out = rodar(["termux-wifi-connectioninfo"], tempo=20)
+    w = ler_wifi_termux_api(out) if rc == 0 else None
+    return (w, "termux-api") if w else (None, "indisponivel")
+
+
+def ping_ms(alvo):
+    if not alvo:
+        return None, None
+    rc, out = rodar(["ping", "-c", "3", "-W", "2", alvo], tempo=15)
+    return media_ping(out), perda_ping(out)
+
+
+def dns_ms():
+    alvo = os.environ.get("REDE_ROOT_DNS_ALVO", "connectivitycheck.gstatic.com")
+    t = time.monotonic()
+    try:
+        socket.getaddrinfo(alvo, 80, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return None
+    return round((time.monotonic() - t) * 1000, 1)
+
+
+def portal():
+    url = os.environ.get("REDE_ROOT_PORTAL_URL", "http://connectivitycheck.gstatic.com/generate_204")
+    rc, out = rodar(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-m", "5", url], tempo=10)
+    if rc == 127:
+        return "desconhecido"
+    cod = out.strip()[-3:]
+    if cod == "204":
+        return "livre"
+    if rc != 0 or cod in ("000", ""):
+        return "sem-internet"
+    return "portal"
+
+
+def na_escola(ip):
+    prefixos = [p.strip() for p in os.environ.get("REDE_ESCOLA_REDES", "172.30.").split(",") if p.strip()]
+    return bool(ip and any(ip.startswith(p) for p in prefixos))
+
+
+def medir(args):
+    iface, ip, gw, vpn = rota()
+    rede = tipo_rede(iface)
+    reg = {"quando": agora(), "rede": rede, "interface": iface, "ip_local": ip, "gateway": gw, "vpn": vpn,
+           "escola": na_escola(ip), "ssid": "(mascarado)", "mac": "(mascarado)"}
+    if rede == "wifi":
+        reg["wifi"], reg["wifi_fonte"] = medir_wifi()
+    reg["ping_gw_ms"], reg["perda_gw_pct"] = ping_ms(gw)
+    reg["ping_1111_ms"], reg["perda_1111_pct"] = ping_ms("1.1.1.1")
+    reg["dns_ms"] = dns_ms()
+    reg["portal"] = portal()
+    if "--sem-gravar" not in args:
+        caminho = os.path.join(pasta(), "medidas.jsonl")
+        with open(caminho, "a", encoding="utf-8") as f:
+            f.write(json.dumps(reg, ensure_ascii=False, sort_keys=True) + "\n")
+        try:
+            with open(caminho, encoding="utf-8") as f:
+                linhas = f.readlines()
+            if len(linhas) > 2000:
+                with open(caminho, "w", encoding="utf-8") as f:
+                    f.writelines(linhas[-1000:])
+        except OSError:
+            pass
+        reg_caminho = caminho
+    else:
+        reg_caminho = None
+    if "--json" in args:
+        print(json.dumps(reg, ensure_ascii=False, sort_keys=True))
+        return 0
+    w = reg.get("wifi") or {}
+    print(f"Rede: {rede} ({iface or '?'})  IP {ip or '?'}  gateway {gw or '?'}" + ("  [VPN ativa]" if vpn else ""))
+    if rede == "wifi":
+        print(f"Wi-Fi: RSSI {w.get('rssi')} dBm, link {w.get('link_mbps')} Mbps, {w.get('freq_mhz')} MHz "
+              f"(fonte: {reg.get('wifi_fonte')}; nome da rede e MAC mascarados)")
+    print(f"Latencia: gateway {reg['ping_gw_ms']} ms (perda {reg['perda_gw_pct']}%), 1.1.1.1 {reg['ping_1111_ms']} ms "
+          f"(perda {reg['perda_1111_pct']}%)  DNS {reg['dns_ms']} ms  internet: {reg['portal']}")
+    if reg["portal"] == "portal":
+        print("Portal cativo: falta o login do Wi-Fi (na escola: 172.30.0.1 se a pagina nao abrir).")
+    if reg["escola"]:
+        print("Rede da SEDUC: so medi o proprio celular (sem varredura, sem captura, filtro intacto).")
+    if reg_caminho:
+        print("Gravado em " + reg_caminho)
+    return 0
+
+
+# ---------------------------------------------------------------- compartilhar
+def interfaces():
+    env = os.environ.get("REDE_ROOT_IFACES")
+    if env is not None:
+        return [i for i in env.split(",") if i]
+    try:
+        return [n for _, n in socket.if_nameindex()]
+    except OSError:
+        return []
+
+
+def compartilhar_status():
+    nomes = interfaces()
+    def tem(*prefixos):
+        return [n for n in nomes if n.startswith(prefixos)]
+    hot, usb, bt, vpn = tem("swlan", "softap", "ap0"), tem("rndis", "ncm", "usb"), tem("bt-pan"), tem("tun")
+    print(f"Hotspot Wi-Fi: {'LIGADO (' + ','.join(hot) + ')' if hot else 'desligado'}")
+    print(f"Ancoragem USB: {'LIGADA (' + ','.join(usb) + ')' if usb else 'desligada'}")
+    print(f"Ancoragem Bluetooth: {'LIGADA' if bt else 'desligada'}")
+    print(f"VPN (Tailscale ou outra): {'ativa (' + ','.join(vpn) + ')' if vpn else 'nao'}")
+    print("Sem root, o Android manda quem esta no hotspot pelos DADOS MOVEIS, fora da VPN. Para repassar a VPN do celular")
+    print("a esses aparelhos: app VPN Hotspot (F-Droid, be.mygod.vpnhotspot, codigo aberto, precisa de root). Sem truque de")
+    print("TTL nem de operadora. Na rede da SEDUC (172.30.x) NAO repasse nada: a saida pelo PC ja pausa la e repassar")
+    print("furaria o filtro da escola.")
+    if not tem_root():
+        return precisa_root("compartilhar status (detalhe do tethering)")
+    rc, out = como_root("dumpsys tethering")
+    linhas = [RE_MAC.sub("xx:xx:xx:xx:xx:xx", l.strip()) for l in out.splitlines()
+              if re.search(r"(?i)upstream|tetherable|tethered|state", l)]
+    for l in linhas[:12]:
+        print("  " + l[:160])
+    return 0
+
+
+# ---------------------------------------------------------------- entrada
+def ajuda():
+    print(__doc__.split("\nFirewall:")[0])
+    return 2
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "ajuda"):
+        return ajuda() if not argv else (print(__doc__) or 0)
+    aplicar = "--aplicar" in argv
+    resto = [a for a in argv if not a.startswith("--")]
+    cmd, sub = resto[0], (resto[1] if len(resto) > 1 else "")
+    alvo = resto[2] if len(resto) > 2 else ""
+    if cmd == "firewall":
+        if sub in ("bloquear", "liberar") and not alvo:
+            print(f"Uso: rede-root firewall {sub} PACOTE [--aplicar]")
+            return 2
+        acoes = {"status": fw_status, "salvar": fw_salvar,
+                 "bloquear": lambda: fw_bloquear(alvo, aplicar), "liberar": lambda: fw_liberar(alvo, aplicar),
+                 "restaurar": lambda: fw_restaurar(aplicar), "limpar": lambda: fw_limpar(aplicar)}
+    elif cmd == "hosts":
+        acoes = {"status": hosts_status, "aplicar": lambda: hosts_aplicar(aplicar, "--bind" in argv),
+                 "desfazer": lambda: hosts_desfazer(aplicar)}
+    elif cmd == "medir":
+        return medir(argv[1:])
+    elif cmd == "compartilhar":
+        acoes = {"status": compartilhar_status}
+    else:
+        return ajuda()
+    if sub not in acoes:
+        print(f"Subcomando desconhecido: {cmd} {sub!r}. Opcoes: {', '.join(acoes)}")
+        return 2
+    return acoes[sub]()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

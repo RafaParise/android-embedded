@@ -89,7 +89,7 @@
     "substitutos": {
       "com.sec.android.gallery3d": "org.fossify.gallery",
       "com.sec.android.app.myfiles": "org.fossify.filemanager",
-      "com.samsung.android.video": "org.videolan.vlc"
+      "com.samsung.android.video": "com.brouken.player"
     },
     "pacotes": [
       "com.sec.android.gallery3d",
@@ -99,14 +99,12 @@
   },
   "FOSS-teclado": {
     "aplicavel": true,
-    "descricao": "Gboard e teclado Samsung -> HeliBoard (fork mantido do OpenBoard). So depois de o HeliBoard ser o teclado padrao e aceitar o boot direto",
+    "descricao": "Gboard e teclado Samsung -> HeliBoard (fork mantido do OpenBoard). So depois de o HeliBoard ser o teclado padrao e aceitar o boot direto | 02/12/2026: Samsung Keyboard FORA do lote (escolha do Rafael de 29/11: layout Brasileiro do teclado Dell).",
     "substitutos": {
-      "com.google.android.inputmethod.latin": "helium314.keyboard",
-      "com.samsung.android.honeyboard": "helium314.keyboard"
+      "com.google.android.inputmethod.latin": "helium314.keyboard"
     },
     "pacotes": [
-      "com.google.android.inputmethod.latin",
-      "com.samsung.android.honeyboard"
+      "com.google.android.inputmethod.latin"
     ]
   },
   "OTA": {
@@ -308,22 +306,20 @@
   },
   "S5": {
     "aplicavel": true,
-    "descricao": "Revisao dos nativos em 28/10 (auditoria-nativos.py): servicos Samsung sem funcao para o Rafael que acessam dados ou rede. Samsung Core Services (agenda, contatos, ligacoes, SMS e arquivos com internet), busca Finder, historico de area de transferencia, agente de conteiner Knox, politica AASA (UAD: gasta bateria) e provedor NSFLP2. FICA ativo: appsedge (UAD: desativar quebra a tela dividida do dashcam), klmsagent (Knox), lool (Cuidados do dispositivo), smartcapture (capturas de tela). Reativar: pm enable <pacote>",
+    "descricao": "Revisao dos nativos em 28/10 (auditoria-nativos.py): servicos Samsung sem funcao para o Rafael que acessam dados ou rede. Samsung Core Services (agenda, contatos, ligacoes, SMS e arquivos com internet), busca Finder, historico de area de transferencia, agente de conteiner Knox, politica AASA (UAD: gasta bateria) e provedor NSFLP2. FICA ativo: appsedge (UAD: desativar quebra a tela dividida do dashcam), klmsagent (Knox), lool (Cuidados do dispositivo), smartcapture (capturas de tela). Reativar: pm enable <pacote> | 25/11/2026: nsflp2 e nfwlocationprivacy SAIRAM do lote e voltaram ao aparelho: com eles fora o GPS nao fixava (0 posicoes em 2,7 dias) e o registro da SED/Sala do Futuro nos dados moveis ficava girando.",
     "permitidos": [
       "com.samsung.android.scs",
       "com.samsung.android.app.galaxyfinder",
       "com.samsung.clipboardsaveservice",
       "com.samsung.android.bbc.bbcagent",
-      "com.samsung.aasaservice",
-      "com.sec.location.nsflp2"
+      "com.samsung.aasaservice"
     ],
     "pacotes": [
       "com.samsung.android.scs",
       "com.samsung.android.app.galaxyfinder",
       "com.samsung.clipboardsaveservice",
       "com.samsung.android.bbc.bbcagent",
-      "com.samsung.aasaservice",
-      "com.sec.location.nsflp2"
+      "com.samsung.aasaservice"
     ]
   },
   "S6": {
@@ -342,11 +338,10 @@
   "S7": {
     "aplicavel": true,
     "permitidos": [],
-    "descricao": "Samsung quarta leva (30/10): app de teste do brilho adaptativo, Tethering Automation (so o atalho de compartilhar internet por cabo; o compartilhamento das Configuracoes segue) e Service provider location (UAD Recommended). Knox, Setup Wizard, VoLTE/IMS, Dialer e emergencia ficam. Reverter: lote-pacotes.py S7 --restaurar.",
+    "descricao": "Samsung quarta leva (30/10): app de teste do brilho adaptativo, Tethering Automation (so o atalho de compartilhar internet por cabo; o compartilhamento das Configuracoes segue) e Service provider location (UAD Recommended). Knox, Setup Wizard, VoLTE/IMS, Dialer e emergencia ficam. Reverter: lote-pacotes.py S7 --restaurar. | 25/11/2026: nsflp2 e nfwlocationprivacy SAIRAM do lote e voltaram ao aparelho: com eles fora o GPS nao fixava (0 posicoes em 2,7 dias) e o registro da SED/Sala do Futuro nos dados moveis ficava girando.",
     "pacotes": [
       "com.samsung.adaptivebrightnessgo",
-      "com.sec.automation",
-      "com.sec.location.nfwlocationprivacy"
+      "com.sec.automation"
     ]
   },
   "R1": {
@@ -465,7 +460,7 @@
     "aplicavel": true,
     "remocao_autorizada": "Rafael, 30/10: remover de fato o que ja esta desativado (telemetria, bloatware, servicos sem uso)",
     "permitidos": [],
-    "descricao": "Remocao de fato 6/7 (30/10): Samsung S4 e S5: reconhecimento facial, lupa, uma mao, audicao, agentes de servico. 9 pacote(s) ja desativados, todos UAD-ng Recommended; pm uninstall -k --user 0 mantem os dados. Desfazer: lote-pacotes.py R6 --restaurar (cmd package install-existing).",
+    "descricao": "Remocao de fato 6/7 (30/10): Samsung S4 e S5: reconhecimento facial, lupa, uma mao, audicao, agentes de servico. 9 pacote(s) ja desativados, todos UAD-ng Recommended; pm uninstall -k --user 0 mantem os dados. Desfazer: lote-pacotes.py R6 --restaurar (cmd package install-existing). | 25/11/2026: nsflp2 e nfwlocationprivacy SAIRAM do lote e voltaram ao aparelho: com eles fora o GPS nao fixava (0 posicoes em 2,7 dias) e o registro da SED/Sala do Futuro nos dados moveis ficava girando.",
     "pacotes": [
       "com.samsung.aasaservice",
       "com.samsung.android.bbc.bbcagent",
@@ -474,7 +469,6 @@
       "com.sec.android.easyonehand",
       "com.sec.enterprise.mdm.services.simpin",
       "com.sec.hearingadjust",
-      "com.sec.location.nsflp2",
       "com.sec.vsim.ericssonnsds.webapp"
     ]
   },
@@ -482,7 +476,7 @@
     "aplicavel": true,
     "remocao_autorizada": "Rafael, 30/10: remover de fato o que ja esta desativado (telemetria, bloatware, servicos sem uso)",
     "permitidos": [],
-    "descricao": "Remocao de fato 7/7 (30/10): Samsung diversos: Game Tools, MDX, S6, S7, area de transferencia da borda, manual, Game Home (o Game Optimizing Service NAO sai: o uninstall responde Success mas o pacote volta ativo; ele fica desativado pelo lote A2). 10 pacote(s) ja desativados, todos UAD-ng Recommended; pm uninstall -k --user 0 mantem os dados. Desfazer: lote-pacotes.py R7 --restaurar (cmd package install-existing).",
+    "descricao": "Remocao de fato 7/7 (30/10): Samsung diversos: Game Tools, MDX, S6, S7, area de transferencia da borda, manual, Game Home (o Game Optimizing Service NAO sai: o uninstall responde Success mas o pacote volta ativo; ele fica desativado pelo lote A2). 10 pacote(s) ja desativados, todos UAD-ng Recommended; pm uninstall -k --user 0 mantem os dados. Desfazer: lote-pacotes.py R7 --restaurar (cmd package install-existing). | 25/11/2026: nsflp2 e nfwlocationprivacy SAIRAM do lote e voltaram ao aparelho: com eles fora o GPS nao fixava (0 posicoes em 2,7 dias) e o registro da SED/Sala do Futuro nos dados moveis ficava girando.",
     "pacotes": [
       "com.samsung.adaptivebrightnessgo",
       "com.samsung.android.app.clipboardedge",
@@ -492,8 +486,7 @@
       "com.samsung.android.hdmapp",
       "com.samsung.android.mdx.kit",
       "com.sec.android.app.volumemonitorprovider",
-      "com.sec.android.usermanual",
-      "com.sec.location.nfwlocationprivacy"
+      "com.sec.android.usermanual"
     ]
   },
   "R8": {
@@ -587,12 +580,10 @@
   "R12": {
     "aplicavel": true,
     "substitutos": {
-      "com.samsung.android.honeyboard": "helium314.keyboard",
       "com.samsung.android.messaging": "org.fossify.messages"
     },
-    "descricao": "Rafael, 04/11: 'remove o quick share e tudo que ja substituiu por apps de codigo aberto'. Teclado e Mensagens Samsung, ja desativados e com substituto em uso. Sem teclado reserva: se o HeliBoard falhar, restaurar com lote-pacotes.py R12 --restaurar. Desfazer: o mesmo comando.",
+    "descricao": "Rafael, 04/11: 'remove o quick share e tudo que ja substituiu por apps de codigo aberto'. Teclado e Mensagens Samsung, ja desativados e com substituto em uso. Sem teclado reserva: se o HeliBoard falhar, restaurar com lote-pacotes.py R12 --restaurar. Desfazer: o mesmo comando. | 02/12/2026: Samsung Keyboard FORA do lote (escolha do Rafael de 29/11: layout Brasileiro do teclado Dell).",
     "pacotes": [
-      "com.samsung.android.honeyboard",
       "com.samsung.android.messaging"
     ]
   },
@@ -604,6 +595,53 @@
     "descricao": "Rafael, 05/11: 'o app telefone da samsung ainda esta ativo, remova para sempre'. O Telefone Fossify ja e o discador padrao (papel DIALER). Ficam ativos e protegidos: com.samsung.android.incallui (tela de chamada), com.samsung.android.app.telephonyui (Chamada de emergencia da tela de bloqueio, conferido em 05/11: EmergencyDialerActivity) e com.android.phone. Desfazer: lote-pacotes.py FOSS-telefone --restaurar.",
     "pacotes": [
       "com.samsung.android.dialer"
+    ]
+  },
+  "R13-root": {
+    "aplicavel": true,
+    "recusados_pelo_sistema": {
+      "com.samsung.android.A12.d01.wallpapermulti": "02/12 22:55: pm disable-user responde 'new state: default' ate com root (Samsung protege; e so um pacote de imagens, sem servico)"
+    },
+    "substitutos": {
+      "com.google.android.apps.maps": "app.organicmaps",
+      "com.google.android.apps.youtube.music": "org.schabi.newpipe",
+      "com.google.android.videos": "org.schabi.newpipe"
+    },
+    "descricao": "Rafael, 02/12 (com root): 'remova todo e qualquer servico da samsung inclusive widgets ... da google apenas o essencial para baixar e atualizar os apps pela playstore ... evitar consumo de internet e ciclos de cpu'. Sobra do que ja saiu nos lotes A..R12: papeis de parede/temas Samsung, barra da captura inteligente, TalkBack Samsung, backup de brilho, CID manager, GRU, painel de privacidade, politica do Device Care, localizacao Samsung, SOS, assistentes de configuracao (configuracao ja concluida: user_setup_complete=1 e device_provisioned=1), contador de icones da One UI, tethering inteligente da conta Samsung; Google: Device Health Services, configupdater, popup do Nearby, Maps (Organic Maps), YouTube Music e Google TV (NewPipe). FICAM de proposito: gms, gsf, vending (Play), webview, captiveportallogin (login do Wi-Fi da escola), cellbroadcast (alertas de emergencia), documentsui, tts (voz do Organic Maps), syncadapters (contatos/agenda Google), Drive e Gmail (Thunderbird sem conta em 02/12), Knox/kgclient (regra), One UI Home (Recentes e gestos), Radio FM (decisao de 30/10), telefonia/IMS, sons (Whistle). Desfazer: lote-pacotes.py R13-root --restaurar.",
+    "pacotes": [
+      "com.samsung.android.A12.d01.wallpapermulti",
+      "com.samsung.android.app.dressroom",
+      "com.samsung.android.app.smartcapture",
+      "com.samsung.android.accessibility.talkback",
+      "com.samsung.android.brightnessbackupservice",
+      "com.samsung.android.cidmanager",
+      "com.samsung.android.gru",
+      "com.samsung.android.privacydashboard",
+      "com.samsung.android.sm.policy",
+      "com.samsung.android.location",
+      "com.sec.android.app.safetyassurance",
+      "com.sec.android.app.SecSetupWizard",
+      "com.sec.android.provider.badge",
+      "com.sec.mhs.smarttethering",
+      "com.google.android.apps.turbo",
+      "com.google.android.configupdater",
+      "com.google.android.nearby.halfsheet",
+      "com.google.android.setupwizard",
+      "com.google.android.apps.maps",
+      "com.google.android.apps.youtube.music",
+      "com.google.android.videos"
+    ]
+  },
+  "FOSS-player": {
+    "aplicavel": true,
+    "substitutos": {
+      "com.brouken.player": "org.videolan.vlc",
+      "org.fossify.musicplayer": "org.videolan.vlc"
+    },
+    "descricao": "Rafael, 03/12: 'o player de musica deve ser o player de video, tem que ser um app para as duas coisas'. VLC (F-Droid, GPL) volta como o UNICO tocador (biblioteca de musica, segundo plano e video por hardware); Just Player e Fossify Music so desativados (volta: lote-pacotes.py FOSS-player --restaurar). 02/12 ele tinha pedido 'apps melhores que o vlc pois ele tem muitos problemas'; os problemas registrados (banco 'malformed') vinham do cartao adotado que corrompia arquivos, ja desfeito.",
+    "pacotes": [
+      "com.brouken.player",
+      "org.fossify.musicplayer"
     ]
   }
 }

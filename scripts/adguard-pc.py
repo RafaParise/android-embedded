@@ -16,6 +16,17 @@ LIMITE (nao ha como contornar): bloqueio por DNS NAO sabe em qual site voce esta
 em todo o celular. Para escolher site a site, o lugar certo e o uBlock Origin no navegador (memoria/ADGUARD-PC.md).
 As regras e o acesso ficam fora do git (ADGUARD_ACESSO, padrao C:\\Projetos\\adguard-home\\acesso.json); nome de site nunca entra em arquivo versionado.
 Saida: 0 = ok, 1 = recusado ou falhou, 2 = nao deu para falar com o AdGuard."""
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import argparse
 import base64
 import json
@@ -23,6 +34,7 @@ import os
 import re
 import secrets
 import socket
+import subprocess
 import struct
 import sys
 import urllib.error
@@ -30,8 +42,26 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("ADGUARD_URL", "http://127.0.0.1:3000")
-ACESSO = os.environ.get("ADGUARD_ACESSO", r"C:\Projetos\adguard-home\acesso.json")
-IP_DNS = os.environ.get("ADGUARD_IP", "100.64.0.1")
+ACESSO = os.environ.get("ADGUARD_ACESSO", _CAMINHO_PC('Projetos', 'adguard-home', 'acesso.json'))
+def alvo_dns_padrao(nome=os.name, estado_root="/var/lib/tailscale/tailscaled.state", roda=None):
+    """(ip, porta) onde o teste de DNS pergunta. Windows: o IP do PC na tailnet. Linux (30/11/2026): sem root o AdGuard
+    ouve em 127.0.0.1:5300 (a 53 da tailnet chega nele pela tailscale-usuario); com o script de root, no IP que a
+    Tailscale der a este PC, porta 53. Pura o bastante para testar."""
+    if nome == "nt":
+        return "100.64.0.1", 53
+    if not os.path.exists(estado_root):
+        return "127.0.0.1", 5300
+    try:
+        r = (roda or subprocess.run)(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10)
+        ip = (r.stdout or "").split()[0]
+    except (OSError, IndexError, subprocess.SubprocessError):
+        ip = ""
+    return (ip if ip.startswith("100.") else "100.64.0.1"), 53
+
+
+_ALVO = alvo_dns_padrao()
+IP_DNS = os.environ.get("ADGUARD_IP", _ALVO[0])
+PORTA_DNS = int(os.environ.get("ADGUARD_PORTA_DNS", _ALVO[1]))
 PORTA_WEB = 3000
 USUARIO = "rafael"
 # DNS criptografado, cada um de uma empresa diferente; os IPs de partida evitam depender do proprio AdGuard para achar o upstream
@@ -180,7 +210,7 @@ class Ambiente:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(4)
         try:
-            s.sendto(monta_consulta(nome), (self.ip_dns, 53))
+            s.sendto(monta_consulta(nome), (self.ip_dns, PORTA_DNS))
             return le_resposta(s.recv(1500))
         except (OSError, ValueError):
             return None
@@ -214,7 +244,7 @@ def cmd_status(amb):
     ruim = 0
     r = amb.dns(TESTE_NORMAL)
     if r is None or r[0] != 0 or bloqueou(*r):
-        print("TESTE DE DNS FALHOU: %s nao resolveu em %s:53" % (TESTE_NORMAL, amb.ip_dns))
+        print("TESTE DE DNS FALHOU: %s nao resolveu em %s:%d" % (TESTE_NORMAL, amb.ip_dns, PORTA_DNS))
         ruim = 1
     else:
         print("Teste de DNS: %s resolve" % TESTE_NORMAL)

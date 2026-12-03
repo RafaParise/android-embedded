@@ -13,6 +13,17 @@ Uso (pedido do Rafael, 05/11/2026; padrao do projeto: sem flag = simulacao):
 Os dados pessoais e as trocas ficam em diagnostico/publicar-trocas.json (fora do git).
 Sem esse arquivo o script recusa: nunca publica sem saber o que esconder.
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import argparse
 import datetime
 import fnmatch
@@ -28,7 +39,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 FONTE_PUBLICA = RAIZ / "memoria" / "publico"          # textos escritos para o publico (README, guias, AGENTS...); o sync so leva memoria/ e scripts/
 PREVIA = RAIZ / "diagnostico" / "publico-previa"
 TROCAS = RAIZ / "diagnostico" / "publicar-trocas.json"
-CLONE = pathlib.Path(r"C:\Projetos\android-embedded")
+CLONE = pathlib.Path(_CAMINHO_PC('Projetos', 'android-embedded'))
 REPO = "RafaParise/android-embedded"
 
 # Scripts que sao da oficina do Rafael (memoria privada, Hermes, nuvem, contas dele) e nao servem a outra pessoa.

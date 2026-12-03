@@ -370,7 +370,7 @@ def test_volume_tres_vezes_escurece_e_registra_o_motivo(vigia):
     assert v.espera(lambda: "toques" in v.ler("tela-vigia.motivo"))
     assert "Tela escuro 3 toque cima energia" in v.ler("tela.log")  # devolve os 3 apertos que baixaram a midia
     assert "keyevent" not in v.ler("input.log")  # acendeu por toque: nada de tecla
-    assert not (v.tmp / "tela-escuro.trava").exists()
+    assert v.espera(lambda: not (v.tmp / "tela-escuro.trava").exists())  # a trava sai logo depois do log (corrida sob carga)
 
 
 def test_o_gesto_funciona_de_novo_depois_de_acender(vigia):
@@ -480,7 +480,7 @@ def test_agora_escurece_uma_vez_e_termina(vigia):
     v = vigia(modo="agora")
     v.proc.wait(5)
     assert "Tela escuro 0 toque cima energia" in v.ler("tela.log")  # pelo PC ninguem apertou volume
-    assert not (v.tmp / "tela-escuro.trava").exists()
+    assert v.espera(lambda: not (v.tmp / "tela-escuro.trava").exists())  # a trava sai logo depois do log (corrida sob carga)
 
 
 # ---- a logica pura do Tela.java, no JDK do PC

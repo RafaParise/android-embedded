@@ -6,8 +6,68 @@
 # Limites reais: sem o PC ao alcance o arquivo espera (nada e dado como limpo); so le Download e Documents; nao ve pasta privada de app (WhatsApp, Telegram);
 # app novo e conferido pelo pacote base; atualizacao de app nao, para nao gastar dados moveis. Nunca apaga: o que acusa vai para a quarentena.
 # Variaveis: GUARDA_PASTAS, GUARDA_LIMITE_MB (padrao 64), GUARDA_CICLO (segundos, padrao 1800), IA_PC_IP, PONTE_URL, IA_CONECTA.
+# --- telemetria de uso (01/12/2026): 1 linha JSON por uso no spool do univo-telemetria; o PC le pelo adb e nunca apaga.
+# So entra o nome do script, o subcomando FIXO da lista abaixo (nunca argumento: fora da lista vira "outro"), a duracao
+# em ms e se deu certo. Rodizio aqui mesmo: arquivo do dia AAAAMMDD.jsonl, apaga os com mais de 7 dias e segura o total
+# abaixo de 20 MB (5 MB por dia). Nunca atrapalha o comando: pasta sem permissao ou disco cheio = nada gravado, sem aviso.
+# Outra pasta: UNIVO_TEL_SPOOL=/caminho; desligar: UNIVO_TEL_SPOOL=off. Outro trap EXIT no script chama _tel_fim no fim.
+_TEL_SCRIPT=guarda
+_TEL_SUBS=' menu laco ligar desligar status varrer varredura quarentena devolver provar registro '
+_tel_t0=${EPOCHREALTIME//[!0-9]/}
+case "${1:-}" in
+  '') _TEL_SUB=nenhum ;;
+  *[!a-z0-9-]*) _TEL_SUB=outro ;;
+  *) case "$_TEL_SUBS" in *" ${1:-} "*) _TEL_SUB=$1 ;; *) _TEL_SUB=outro ;; esac ;;
+esac
+_tel_fim() {
+  local s=${1:-$?} d=${UNIVO_TEL_SPOOL:-/sdcard/Android/media/com.termux/univo-tel/spool}
+  local t1=${EPOCHREALTIME//[!0-9]/} ok=false dia lim arq f n tam total=0
+  [ "$d" = off ] && return 0
+  [ -n "$_tel_t0" ] && [ -n "$t1" ] || return 0
+  [ "$s" = 0 ] && ok=true
+  {
+    printf -v dia '%(%Y%m%d)T' -1
+    arq="$d/$dia.jsonl"
+    if [ ! -e "$arq" ]; then
+      # primeiro uso do dia: rodizio (o glob vem em ordem, do dia mais velho ao mais novo)
+      [ -d "$d" ] || mkdir -p "$d" || return 0
+      printf -v lim '%(%Y%m%d)T' $((EPOCHSECONDS - 7 * 86400))
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ -e "$f" ] || continue
+        n=${f##*/}; n=${n%.jsonl}
+        if [[ $n < $lim ]]; then rm -f "$f"; continue; fi
+        tam=$(stat -c %s "$f" || echo 0); total=$((total + ${tam:-0}))
+      done
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ "$total" -lt 20000000 ] && break
+        tam=$(stat -c %s "$f" || echo 0); rm -f "$f" && total=$((total - ${tam:-0}))
+      done
+    else
+      tam=$(stat -c %s "$arq" || echo 0)
+      [ "${tam:-0}" -lt 5000000 ] || return 0
+    fi
+    printf '{"ts":%s,"tipo":"evento","dispositivo":"a12","nome":"script_uso","detalhe":{"script":"%s","sub":"%s","ms":%s,"ok":%s}}\n' \
+      "$EPOCHSECONDS" "$_TEL_SCRIPT" "$_TEL_SUB" $(((t1 - _tel_t0) / 1000)) "$ok" >> "$arq"
+  } 2>/dev/null
+  return 0
+}
+trap '_tel_fim' EXIT
+# --- fim da telemetria de uso
 set -u
-URL="${PONTE_URL:-http://${IA_PC_IP:-100.64.0.1}:20130}"
+# 29/11/2026 (revisao): a URL da ponte era calculada UMA vez e o laco do guarda vive horas: o cabo saia e ele seguia
+# mandando para 127.0.0.1. Agora e recalculada a cada uso (o `cel pc-url` guarda a resposta por 20 s) e, se a via local
+# falhar, a mesma tentativa vai pela Tailscale.
+URL_TAILSCALE="http://${IA_PC_IP:-100.64.0.1}:20130"
+url_ponte() {
+  [ -n "${PONTE_URL:-}" ] && { printf '%s\n' "$PONTE_URL"; return 0; }
+  local u=""; command -v cel >/dev/null 2>&1 && u=$(cel pc-url 2>/dev/null | tail -n 1)
+  case "$u" in http://*|https://*) printf '%s\n' "$u" ;; *) printf '%s\n' "$URL_TAILSCALE" ;; esac
+}
+ponte_no_ar() { # $1 = segundos para conectar, $2 = tempo maximo; tenta a via atual e, se for a local, a Tailscale
+  local u; u=$(url_ponte)
+  curl -s --connect-timeout "$1" --max-time "$2" "$u/saude" </dev/null >/dev/null 2>&1 && return 0
+  [ -z "${PONTE_URL:-}" ] && [ "$u" != "$URL_TAILSCALE" ] && { rm -f "$HOME/.cache/cel-pc-url"; curl -s --connect-timeout "$1" --max-time "$2" "$URL_TAILSCALE/saude" </dev/null >/dev/null 2>&1; }
+}
 BASE="${GUARDA_BASE:-$HOME/.cache/guarda}"
 QUAR="$BASE/quarentena"
 LIGADO="$BASE/ligado"
@@ -52,11 +112,20 @@ marca_visto() {
 }
 
 envia() { # imprime limpo, "infectado NOME" ou nada (nada = nao deu: quem chama NAO pode tratar como limpo)
+  local u
+  u=$(url_ponte)
+  envia_para "$u" "$1" && return 0
+  # 29/11/2026: a via local (cabo/DMZ) caiu no meio: a mesma varredura vai pela Tailscale (mandar duas vezes nao faz mal)
+  [ -z "${PONTE_URL:-}" ] && [ "$u" != "$URL_TAILSCALE" ] || return 1
+  rm -f "$HOME/.cache/cel-pc-url"
+  envia_para "$URL_TAILSCALE" "$1"
+}
+envia_para() { # $1 = URL da ponte, $2 = arquivo
   local t r
   t=$(token)
   [ -n "$t" ] || { reg "sem token da ponte"; return 1; }
   r=$(printf 'header = "Authorization: Bearer %s"\n' "$t" | curl -sS -K - --connect-timeout "$CONECTA" --max-time 600 -X POST -H 'Expect:' -H 'Content-Type: application/octet-stream' \
-      -w '\n%{http_code}' --data-binary @"$1" "$URL/v1/varrer" 2>/dev/null) || return 1
+      -w '\n%{http_code}' --data-binary @"$2" "$1/v1/varrer" 2>/dev/null) || return 1
   [ "$(printf '%s' "$r" | tail -n 1)" = "200" ] || return 1
   r=$(printf '%s' "$r" | sed '$d')
   case "$r" in
@@ -158,28 +227,39 @@ confere_apps() { # app novo (nome ainda nao visto). Na primeira vez so grava a r
 }
 
 laco() {
-  local ev espera
+  local ev espera rc
   while [ -f "$LIGADO" ]; do
     espera="$CICLO"
     varre_pendentes || espera=300
     varre_recentes || espera=300
     confere_apps
-    if IFS= read -r -t "$espera" ev <&3; then
+    IFS= read -r -t "$espera" ev <&3; rc=$?
+    if [ "$rc" = 0 ]; then
       printf '%s\n' "$ev" >> "$PEND"
       sleep 2  # deixa acabar de gravar
       while IFS= read -r -t 1 ev <&3; do printf '%s\n' "$ev" >> "$PEND"; done  # junta a rajada
+    elif [ "$rc" -le 128 ]; then
+      return 3  # fim do cano = o inotifywait morreu (acima de 128 e so o tempo acabando)
     fi
   done
 }
+
+dorme() { local i=0; while [ "$i" -lt "$1" ] && [ -f "$LIGADO" ]; do sleep 5; i=$((i + 5)); done; }
 
 roda_laco() {
   local pastas=()
   for p in $PASTAS; do [ -d "$p" ] && pastas+=("$p"); done
   [ "${#pastas[@]}" -gt 0 ] || exit 1
-  para_inotify  # sobra de um laco que o Android tenha matado
-  exec 3< <(exec inotifywait -q -m -r -e close_write -e moved_to --format '%w%f' "${pastas[@]}" 2>/dev/null)
-  echo "$!" > "$INOTIFY"
-  laco
+  # 03/12/2026: sem a permissao do cartao (Termux recem-instalado ou antes de reiniciar) o inotifywait morre na hora e o
+  # laco girava sem esperar a noite toda (18% de CPU e um `pm list packages` por volta). Agora registra e tenta de novo em 5 min.
+  while [ -f "$LIGADO" ]; do
+    para_inotify  # sobra de um laco que o Android tenha matado
+    exec 3< <(exec inotifywait -q -m -r -e close_write -e moved_to --format '%w%f' "${pastas[@]}" 2>/dev/null)
+    echo "$!" > "$INOTIFY"
+    laco && break
+    reg "vigia de pastas parou (sem permissao do cartao?): tenta de novo em 5 min"
+    dorme 300
+  done
 }
 
 para_inotify() { [ -f "$INOTIFY" ] && { kill "$(cat "$INOTIFY")" 2>/dev/null; unlink "$INOTIFY"; }; return 0; }
@@ -248,7 +328,7 @@ roda() { # mostra a saida de um comando do proprio guarda em verde; o comando nu
 situacao() {
   local s p
   if vivo; then s="● tempo real ligado"; else s="○ tempo real DESLIGADO"; fi
-  if curl -s --connect-timeout 3 --max-time 5 "$URL/saude" </dev/null >/dev/null 2>&1; then p="PC ao alcance"; else p="PC fora: arquivos esperam"; fi
+  if ponte_no_ar 3 5; then p="PC ao alcance"; else p="PC fora: arquivos esperam"; fi
   TOPO="$s · $p · quarentena $(find "$QUAR" -name '*.quarentena' 2>/dev/null | wc -l)"
 }
 
@@ -302,7 +382,7 @@ menu_devolver() {
 
 menu() {
   local fim=0 lig
-  if [ -t 1 ]; then printf '\e[?25l'; trap 'printf "\e[?25h\e[0m\e[H\e[2J"' EXIT; fi
+  if [ -t 1 ]; then printf '\e[?25l'; trap '_tel_s=$?; printf "\e[?25h\e[0m\e[H\e[2J"; _tel_fim "$_tel_s"' EXIT; fi
   while [ "$fim" = 0 ]; do
     situacao
     if vivo; then lig="Desligar a proteção em tempo real"; else lig="Ligar a proteção em tempo real"; fi
@@ -360,7 +440,7 @@ case "${1:-status}" in
   status)
     if vivo; then echo "Guarda: ligado"; else echo "Guarda: DESLIGADO"; fi
     echo "Pastas: $PASTAS"
-    if [ -f "$HOME/.qwen/.env" ] && curl -s --connect-timeout "$CONECTA" --max-time 15 "$URL/saude" </dev/null >/dev/null 2>&1; then echo "PC: ao alcance"; else echo "PC: FORA de alcance (arquivos novos esperam)"; fi
+    if [ -f "$HOME/.qwen/.env" ] && ponte_no_ar "$CONECTA" 15; then echo "PC: ao alcance"; else echo "PC: FORA de alcance (arquivos novos esperam)"; fi
     echo "Quarentena: $(find "$QUAR" -name '*.quarentena' 2>/dev/null | wc -l) arquivo(s)"
     [ -f "$REG" ] && { echo "Ultimos registros:"; tail -n 5 "$REG" | cut -c1-120; }
     ;;

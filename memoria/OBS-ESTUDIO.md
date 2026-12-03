@@ -72,3 +72,31 @@ Sem filtro de imagem na webcam (nitidez, cor): gastam o chip gráfico, e a regra
 **Luzes (logo e laterais):** o guia diz que segurar o **botão de mudo do microfone por mais de 5 s** liga e desliga a iluminação [Certo: "Button command"]. Testar isso primeiro. Depois, o QuantumENGINE com brilho no máximo. Sem luz nos dois, com o fone carregado no modo 2.4G, a falha é provavelmente física [Provável]. Eu não consigo ver a luz nem mexer no app.
 
 **Chiado depois do som:** medido [Certo]: depois de um bipe, a gravação do canal Game cai para -91 dB, silêncio digital, em todos os trechos. O chiado **não vem do PC nem do OBS**: nasce no fone ou no dongle. Chiado leve que some em segundos costuma ser o circuito de áudio ficando ligado e desligando [Palpite]. Para separar: repetir com ANC desligado (botão ANC, 1 toque); pelo Bluetooth; e pelo cabo. Se some no cabo, é o rádio ou o dongle; se fica nos três, é o circuito do fone.
+
+## No Linux (Bazzite, OBS 33 do Flatpak), 01/12/2026
+
+Base = o perfil **Gravar Jogos** do Windows (o da imagem boa; conferido nos registros do Windows: AMF VBR 25 Mbit/s,
+1440x900 a 60 fps, 4 faixas). Aqui ele vale igual, com o que muda por ser Linux. `python3 scripts/obs-estudio.py --aplicar`.
+
+| Item | Windows | Linux |
+|---|---|---|
+| Codificador | AMF `speed` VBR 25 | VA-API H.264 High VBR 25, **teto 40** (no VA-API, teto = média vira taxa fixa; folhagem e chuva ganham bits) [Provável: diferença não medida lado a lado] |
+| Captura do jogo | game_capture (2 fontes) | obs-vkcapture (1 fonte) + **Tela do PC por baixo**: se o jogo não vier pela captura direta, sai a tela, não preto |
+| Teclas com o jogo em foco | Home/End/Pause no OBS | No Wayland o OBS só ouve tecla com a janela dele em foco. **Meta+Shift+R** grava/para (com o OBS fechado, abre já gravando), **Meta+Shift+P** pausa, **Meta+Shift+M** microfone: atalhos do KDE (`~/.local/share/applications/parise-obs-*.desktop`) que falam pelo websocket; aviso no canto da tela. Home/End/Pause seguem valendo com o OBS em foco |
+| Áudio | canais Game/Chat do JBL | os mesmos, achados pelo `pactl`; sem o JBL, o padrão do PipeWire |
+| Pasta | C:\Users\voce\Videos\Estudio | `~/Vídeos/Estudio/Jogos` e `.../Aulas` (NVMe; o HDD de 1 TB está 99% cheio) |
+
+- **Captura direta exige o jogo aberto com `OBS_VKCAPTURE=1`**: o `jogo-rodar` (jogos de Windows do ARENA) já faz.
+  Jogo da Steam: nas opções de inicialização, `obs-gamecapture %command%`. Emulador sem isso: sai pela Tela do PC (cena 1 mesmo).
+- **Perfil novo "Gravar Aulas" + coleção "Aulas"** (atalho "PC - Gravar aulas"): 1440x900 a 30 fps, VA-API qualidade
+  constante (CQP 20: texto nítido, arquivo pequeno com tela parada), faixas Tudo / Som do PC / Microfone, cenas
+  1 Tela com Webcam · 2 Só Tela · 3 Só Webcam · 4 Abertura (título: duplo clique no texto) · 5 Intervalo (Ctrl+1 a 5 com o OBS em foco).
+  Na 1ª vez o KDE pergunta qual tela e qual janela (a do scrcpy): depois lembra.
+- Regravar a coleção guarda o `RestoreToken` (a permissão do KDE), para não perguntar de novo.
+- `global.ini` vinha do Windows com `[Locations]` = `/home/RafaParise\\AppData\\Roaming` e Direct3D 11: removidos
+  (e o `parise-linux/scripts/obs-importar.py` corrigido para não trazer de novo).
+- **Prova (01/12) [Certo: registro do OBS]:** `obs-estudio.py provar` (vkcube com OBS_VKCAPTURE=1, cena 1 Jogo, 20 s):
+  captura direta conectou (quadro 500x500), H.264 1440x900 60 fps, 4 faixas AAC, **0,5% perdidos ao codificar e 0% ao
+  desenhar** (Windows: 0,6%), brilho 62 (não preto). Teclas acionadas pelo próprio KDE: abrir gravando, pausar,
+  continuar, microfone mudo e de volta, parar: todas ok. **Falta: uma partida de verdade** (rodar `relatorio` depois).
+- Desfazer: cópia de antes em `~/.local/state/parise-linux/obs-antes-estudio-linux-20261201-1916.tgz`.

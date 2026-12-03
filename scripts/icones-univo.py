@@ -11,6 +11,18 @@ Cores: so preto #000000, azul do Windows #0078D4, cinza #909090 e branco #FFFFFF
 Como aplicar: a tela inicial da Samsung NAO aceita pacote de icones de terceiros [Provavel]; caminhos possiveis em
 memoria/PLANO-UNIVO.md (Theme Park do Good Lock, que pede conta Samsung, ou um launcher com pacote de icones).
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
+import os
 import pathlib
 import subprocess
 import sys
@@ -21,8 +33,8 @@ PASTA = RAIZ / "diagnostico" / "icones-Univo"
 ORIG, UNIVO = PASTA / "originais", PASTA / "Univo"
 NO_CELULAR = "/sdcard/Android/data/br.embeeded.papel/files/icones"
 DESTINO_CELULAR = "/sdcard/Pictures/Icones-univo"
-PRETO, VERDE, CINZA, BRANCO = (0, 0, 0, 255), (0, 255, 65, 255), (144, 144, 144, 255), (255, 255, 255, 255)
-GRADE, MIOLO, ESCALA = 32, 22, 6  # 32x32 pixels "grandes"; o desenho ocupa 22x22 no meio; 32*6 = 192 px
+PRETO, VERDE, CINZA, BRANCO = (0, 0, 0, 255), (0, 120, 212, 255), (144, 144, 144, 255), (255, 255, 255, 255)
+GRADE, MIOLO, ESCALA = 48, 36, 4  # v2 (02/12): 48x48 pixels "grandes"; desenho em 36x36 no meio; 48*4 = 192 px
 _executa = subprocess.run
 
 
@@ -67,44 +79,116 @@ def fundo_da_borda(im):
         k = (p[0] // 24, p[1] // 24, p[2] // 24)
         contagem[k] = contagem.get(k, 0) + 1
     k = max(contagem, key=contagem.get)
+    if contagem[k] < len(opacos) * 0.5:
+        return None  # borda de varias cores (Chromium): o desenho e o proprio icone, sem fundo para tirar
     return tuple(min(255, v * 24 + 12) for v in k)
 
 
+def borda_de_cor(im, x, y, limiar=0.22):
+    """Este pixel fica do lado mais escuro de uma troca de cor com o vizinho da direita ou de baixo?"""
+    r, g, b, _ = im.getpixel((x, y))
+    for dx, dy in ((1, 0), (0, 1)):
+        if x + dx >= im.size[0] or y + dy >= im.size[1]:
+            continue
+        r2, g2, b2, a2 = im.getpixel((x + dx, y + dy))
+        if a2 > 170 and (abs(r - r2) + abs(g - g2) + abs(b - b2)) / 765 > limiar / 3 and r + g + b <= r2 + g2 + b2:
+            return True
+    return False
+
+
+def lum(p):
+    return (0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]) / 255
+
+
+def troca_de_matiz(p, q):
+    """Duas cores saturadas de matiz bem diferente (blocos de jogo, setores): pede contorno entre elas."""
+    import colorsys
+    h1, l1, s1 = colorsys.rgb_to_hls(p[0] / 255, p[1] / 255, p[2] / 255)
+    h2, l2, s2 = colorsys.rgb_to_hls(q[0] / 255, q[1] / 255, q[2] / 255)
+    if s1 < 0.35 or s2 < 0.35 or not (0.15 < l1 < 0.85 and 0.15 < l2 < 0.85):
+        return False
+    d = abs(h1 - h2) * 360
+    return min(d, 360 - d) > 35
+
+
+def maioria(im, n):
+    """Reduz para n x n pela cor MAIS FREQUENTE de cada celula (bordas nitidas; a media do BOX borrava o desenho)."""
+    from PIL import Image
+    w, h = im.size
+    q = im.convert("RGB").quantize(colors=12, method=Image.Quantize.FASTOCTREE).convert("RGB")
+    alfa = im.split()[3]
+    out = Image.new("RGBA", (n, n))
+    for cy in range(n):
+        for cx in range(n):
+            cont = {}
+            for y in range(cy * h // n, max((cy + 1) * h // n, cy * h // n + 1)):
+                for x in range(cx * w // n, max((cx + 1) * w // n, cx * w // n + 1)):
+                    r, g, b = q.getpixel((x, y))
+                    k = (r // 8, g // 8, b // 8, 1 if alfa.getpixel((x, y)) > 128 else 0)
+                    cont[k] = cont.get(k, 0) + 1
+            k = max(cont, key=cont.get)
+            out.putpixel((cx, cy), (k[0] * 8 + 4, k[1] * 8 + 4, k[2] * 8 + 4, 255 if k[3] else 0))
+    return out
+
+
 def univo(origem):
-    """Um icone -> versao Univo: o que difere do fundo vira verde; fino demais vira cinza; o resto, preto."""
+    """Um icone -> versao Univo v2 (02/12, 'pixel art nitida que de para reconhecer'): o desenho em azul, o detalhe
+    mais claro em branco, sombras e trocas de cor em preto (como as paletas de 4 tons dos consoles antigos)."""
     from PIL import Image
 
     im = Image.open(origem).convert("RGBA")
     fundo = fundo_da_borda(im)
     if fundo:  # icone de fundo cheio (o fundo some): olha so o miolo, onde fica o desenho
-        m = int(im.size[0] * 0.16)
+        m = int(im.size[0] * 0.14)
         im = im.crop((m, m, im.size[0] - m, im.size[1] - m))
-    peq = im.resize((MIOLO, MIOLO), Image.BOX)
+    peq = maioria(im, MIOLO)
+    pix = [[peq.getpixel((x, y)) for x in range(MIOLO)] for y in range(MIOLO)]
+    cls = [[0] * MIOLO for _ in range(MIOLO)]  # 0 preto, 1 azul, 2 branco
+    if fundo:
+        alvo = [(x, y) for y in range(MIOLO) for x in range(MIOLO) if pix[y][x][3] >= 128 and
+                sum(abs(pix[y][x][i] - fundo[i]) for i in range(3)) / 765 > 0.12]
+        ls = sorted(lum(pix[y][x]) for x, y in alvo)
+        corte = None
+        if ls and ls[int(len(ls) * 0.85)] - ls[int(len(ls) * 0.15)] > 0.22:
+            corte = (ls[int(len(ls) * 0.85)] + ls[int(len(ls) * 0.15)]) / 2  # desenho de dois tons: o claro vira branco
+        desenho_escuro = bool(ls) and ls[len(ls) // 2] < 0.10  # desenho preto em fundo claro (Seal, CPU Info)
+        for x, y in alvo:
+            l = lum(pix[y][x])
+            if l >= 0.10 or desenho_escuro:  # quase preto dentro de desenho colorido fica preto (linha interna)
+                cls[y][x] = 2 if (corte is not None and l > corte) else 1
+    else:  # icone sem fundo liso (jogos, gradientes): 3 tons pela luminancia
+        fg = sorted(lum(pix[y][x]) for y in range(MIOLO) for x in range(MIOLO) if pix[y][x][3] >= 128)
+        if fg:
+            t_esc, t_cla = fg[int(len(fg) * 0.18)], max(0.78, fg[int(len(fg) * 0.85)])
+            for y in range(MIOLO):
+                for x in range(MIOLO):
+                    if pix[y][x][3] >= 128:
+                        l = lum(pix[y][x])
+                        cls[y][x] = 0 if (l < 0.24 or (l < t_esc and l < 0.35)) else (2 if l >= t_cla else 1)
     saida = Image.new("RGBA", (GRADE, GRADE), PRETO)
     o = (GRADE - MIOLO) // 2
     for y in range(MIOLO):
         for x in range(MIOLO):
-            r, g, b, a = peq.getpixel((x, y))
-            if a < 90:
-                continue
-            if fundo:
-                d = (abs(r - fundo[0]) + abs(g - fundo[1]) + abs(b - fundo[2])) / 765
-                cor = VERDE if d > 0.18 else (CINZA if d > 0.09 else None)
-            else:
-                lum = (0.3 * r + 0.59 * g + 0.11 * b) / 255
-                cor = VERDE if a > 170 else CINZA
-                if lum > 0.92 and a > 170:
-                    cor = BRANCO
-            if cor:
-                saida.putpixel((o + x, o + y), cor)
-    # moldura de terminal: cinza com cantos cortados (pixel), e o cursor "_" verde no canto de baixo
+            c = cls[y][x]
+            if c == 1:  # contorno de 1 pixel do lado mais escuro de uma troca forte de cor dentro do azul
+                p = pix[y][x]
+                for dx, dy in ((1, 0), (0, 1)):
+                    if x + dx < MIOLO and y + dy < MIOLO and cls[y + dy][x + dx] == 1:
+                        q = pix[y + dy][x + dx]
+                        forte = sum(abs(p[i] - q[i]) for i in range(3)) / 765 > 0.20
+                        if (forte or troca_de_matiz(p, q)) and lum(p) <= lum(q):
+                            c = 0
+                            break
+            if c:
+                saida.putpixel((o + x, o + y), VERDE if c == 1 else BRANCO)
+    # moldura de terminal: cinza com cantos cortados (pixel), e o cursor "_" azul no canto de baixo
     for i in range(2, GRADE - 2):
         for x, y in ((i, 0), (i, GRADE - 1), (0, i), (GRADE - 1, i)):
             saida.putpixel((x, y), CINZA)
     for x, y in ((1, 1), (GRADE - 2, 1), (1, GRADE - 2), (GRADE - 2, GRADE - 2)):
         saida.putpixel((x, y), CINZA)
-    for x in range(GRADE - 6, GRADE - 3):
-        saida.putpixel((x, GRADE - 3), VERDE)
+    for x in range(GRADE - 8, GRADE - 4):
+        saida.putpixel((x, GRADE - 4), VERDE)
     return saida.resize((GRADE * ESCALA, GRADE * ESCALA), Image.NEAREST)
 
 
@@ -117,8 +201,22 @@ def gerar():
         return 1
     UNIVO.mkdir(parents=True, exist_ok=True)
     feitos = []
-    for a in arquivos:
-        m = univo(a)
+    nomes = {}  # arquivo -> (pacote, rotulo)
+    if (ORIG / "indice.tsv").exists():
+        for linha in (ORIG / "indice.tsv").read_text(encoding="utf-8").splitlines():
+            partes = linha.split("\t")
+            if len(partes) > 2:
+                nomes[partes[1]] = (partes[0].split("/")[0], partes[2])
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import icones_desenho
+    sem = []
+    for a in arquivos:  # 02/12: desenho por codigo (icones_desenho.py); a conversao da imagem so serve a app sem desenho
+        pac, rotulo = nomes.get(a.name, ("", ""))
+        if pac in icones_desenho.ICONES:
+            m = icones_desenho.png(pac, rotulo)
+        else:
+            m = univo(a)
+            sem.append(rotulo or a.name)
         m.save(UNIVO / a.name)
         feitos.append(m)
     col = 10
@@ -127,6 +225,8 @@ def gerar():
     for i, m in enumerate(feitos):
         folha.paste(m.resize((96, 96), Image.NEAREST), ((i % col) * 100 + 2, (i // col) * 100 + 2))
     folha.save(PASTA / "amostra.png")
+    if sem:
+        print("Sem desenho por codigo (imagem convertida): " + ", ".join(sem))
     print(f"{len(feitos)} icones Univo em {UNIVO}; amostra: {PASTA / 'amostra.png'}")
     return 0
 
@@ -148,11 +248,16 @@ def pacote():
     import json
     import re
     import shutil
-    sdk = pathlib.Path(r"C:\Projetos\ferramentas\android-sdk")
-    dex = pathlib.Path(r"C:\Projetos\ferramentas\compilar-dex")
+    sdk = pathlib.Path(_CAMINHO_PC('Projetos', 'ferramentas', 'android-sdk'))
+    dex = pathlib.Path(_CAMINHO_PC('Projetos', 'ferramentas', 'compilar-dex'))
     aapt2, zipalign = sdk / "bt" / "android-14" / "aapt2.exe", sdk / "bt" / "android-14" / "zipalign.exe"
     apksigner, android_jar = sdk / "bt" / "android-14" / "lib" / "apksigner.jar", sdk / "plat" / "android-12" / "android.jar"
     java, chave, senha = dex / "jdk" / "bin" / "java.exe", sdk / "chave-papel.jks", sdk / "chave-papel.senha"
+    if os.name != "nt":  # Linux (30/11/2026): mesmas ferramentas do compilar.ps1 no Linux (chave igual, em ferramentas)
+        ah = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path.home() / ".local" / "share" / "android-sdk")
+        aapt2, zipalign = ah / "build-tools" / "34.0.0" / "aapt2", ah / "build-tools" / "34.0.0" / "zipalign"
+        apksigner, android_jar = ah / "build-tools" / "34.0.0" / "lib" / "apksigner.jar", ah / "platforms" / "android-31" / "android.jar"
+        java = pathlib.Path(os.environ.get("JAVA_HOME") or "/home/linuxbrew/.linuxbrew/opt/openjdk@21") / "bin" / "java"
     for f in (aapt2, zipalign, apksigner, android_jar, java, chave, senha):
         if not f.exists():
             print("Falta " + str(f) + " (rode antes scripts\\celular-kit\\papel\\compilar.ps1)")

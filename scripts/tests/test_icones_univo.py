@@ -6,7 +6,7 @@ import pytest
 
 Image = pytest.importorskip("PIL.Image")
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "icones-univo.py"
-PERMITIDAS = {(0, 0, 0, 255), (0, 255, 65, 255), (144, 144, 144, 255), (255, 255, 255, 255)}
+PERMITIDAS = {(0, 0, 0, 255), (0, 120, 212, 255), (144, 144, 144, 255), (255, 255, 255, 255)}
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def test_fundo_some_e_o_desenho_fica_verde(m, tmp_path):
     a = tmp_path / "a.png"
     _icone_fundo_branco_com_bola_verde(a)
     r = m.univo(a)
-    assert r.getpixel((96, 96)) == (0, 255, 65, 255)  # centro da bola
+    assert r.getpixel((96, 96)) == (0, 120, 212, 255)  # centro da bola
     assert r.getpixel((30, 96)) == (0, 0, 0, 255)  # fundo branco virou preto
 
 
@@ -50,14 +50,24 @@ def test_icone_recortado_transparente(m, tmp_path):
             im.putpixel((x, y), (200, 30, 30, 255))
     im.save(a)
     r = m.univo(a)
-    assert r.getpixel((96, 96)) == (0, 255, 65, 255) and r.getpixel((40, 40)) == (0, 0, 0, 255)
+    assert r.getpixel((96, 96)) == (0, 120, 212, 255) and r.getpixel((40, 40)) == (0, 0, 0, 255)
     assert set(r.getdata()) <= PERMITIDAS
 
 
-def test_pixelado_em_blocos_de_6(m, tmp_path):
+def test_pixelado_em_blocos_de_4(m, tmp_path):
     a = tmp_path / "a.png"
     _icone_fundo_branco_com_bola_verde(a)
     r = m.univo(a)
-    for bx in range(0, 192, 6):
-        bloco = {r.getpixel((bx + dx, 90 + dy)) for dx in range(6) for dy in range(6) if 90 + dy < 96}
+    for bx in range(0, 192, 4):
+        bloco = {r.getpixel((bx + dx, 92 + dy)) for dx in range(4) for dy in range(4)}
         assert len(bloco) == 1
+
+
+def test_desenho_preto_em_fundo_branco_vira_azul(m, tmp_path):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (192, 192), (255, 255, 255, 255))
+    ImageDraw.Draw(im).rectangle([60, 60, 130, 130], fill=(0, 0, 0, 255))
+    a = tmp_path / "preto.png"
+    im.save(a)
+    r = m.univo(a)
+    assert r.getpixel((96, 96))[:3] == (0, 120, 212)

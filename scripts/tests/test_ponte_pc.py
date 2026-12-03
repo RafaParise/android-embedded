@@ -9,6 +9,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import threading
 import types
 
@@ -298,12 +299,15 @@ def test_servidor_so_escuta_em_127_0_0_1(mundo):
 @pytest.fixture
 def api(mundo):
     linhas = []
-    srv = mundo.m.cria_servidor(mundo.ponte, TOKEN, 0, "127.0.0.1", linhas.append)
+    # 29/11/2026: com a porta da prova (a 20140 de verdade; aqui uma porta livre qualquer) no mesmo servidor
+    srv = mundo.m.cria_servidor(mundo.ponte, TOKEN, 0, "127.0.0.1", linhas.append, porta_prova=0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.servidor_prova.serve_forever, daemon=True).start()
     porta = srv.server_address[1]
+    porta_prova = srv.servidor_prova.server_address[1]
 
-    def chama(metodo, caminho, corpo=None, token=TOKEN, cab=None):
-        c = http.client.HTTPConnection("127.0.0.1", porta, timeout=10)
+    def chama(metodo, caminho, corpo=None, token=TOKEN, cab=None, na_porta=None):
+        c = http.client.HTTPConnection("127.0.0.1", na_porta or porta, timeout=10)
         h = dict(cab or {})
         if token is not None:
             h["Authorization"] = f"Bearer {token}"
@@ -322,9 +326,11 @@ def api(mundo):
             j = None
         return r.status, j, dados, {k.lower(): v for k, v in r.getheaders()}
 
-    yield types.SimpleNamespace(chama=chama, linhas=linhas, porta=porta, **vars(mundo))
+    yield types.SimpleNamespace(chama=chama, linhas=linhas, porta=porta, porta_prova=porta_prova, **vars(mundo))
     srv.shutdown()
     srv.server_close()
+    srv.servidor_prova.shutdown()
+    srv.servidor_prova.server_close()
 
 
 def mcp(api, metodo, params=None, mid=1, **kw):
@@ -341,6 +347,55 @@ def test_saude_nao_pede_token_e_o_resto_pede(api):
         assert api.chama("GET", rota, token=None)[0] == 401, rota
         assert api.chama("GET", rota, token="errado")[0] == 401, rota
     assert api.chama("GET", "/v1/projeto/listar", token=None, cab={"Authorization": TOKEN})[0] == 401, "sem a palavra Bearer"
+
+
+def test_saude_com_desafio_devolve_a_prova_hmac_do_token(api):
+    """29/11/2026: contrato da prova da ponte (o celular confere antes de mandar o Bearer para 127.0.0.1:20140)."""
+    import hashlib
+    import hmac as _hmac
+    pp = api.porta_prova
+    desafio = "ab" * 32
+    s, j, dados, _ = api.chama("GET", "/saude?desafio=" + desafio, token=None, na_porta=pp)
+    assert s == 200 and j["ok"] is True
+    assert j["prova"] == _hmac.new(TOKEN.encode("utf-8"), desafio.encode("utf-8"), hashlib.sha256).hexdigest()
+    assert TOKEN.encode("utf-8") not in dados and not any(TOKEN in l or desafio in l for l in api.linhas)
+    # outro desafio, outra prova (nao e' um valor fixo que um app espiao pudesse decorar)
+    assert api.chama("GET", "/saude?desafio=" + "cd" * 32, token=None, na_porta=pp)[1]["prova"] != j["prova"]
+    # sem desafio: igual a antes, sem prova
+    assert "prova" not in api.chama("GET", "/saude", token=None, na_porta=pp)[1]
+    for ruim in ("", "abc", "zz" * 32, "ab" * 33):
+        assert api.chama("GET", "/saude?desafio=" + ruim, token=None, na_porta=pp)[0] == 400, ruim
+
+
+def test_porta_da_tailnet_nunca_responde_a_prova(api):
+    """29/11/2026 (2a revisao): a 20130 vai para a tailnet (tailscale serve); se ela desse a prova, um espiao em
+    127.0.0.1:20130 do celular a repassaria e ganharia o Bearer. Na 20130 o desafio e ignorado (resposta de sem desafio)."""
+    for d in ("ab" * 32, "", "zz"):
+        s, j, _, _ = api.chama("GET", "/saude?desafio=" + d, token=None)
+        assert s == 200 and j["ok"] is True and "prova" not in j, d
+    assert api.porta != api.porta_prova
+
+
+def test_porta_da_prova_tem_o_resto_igual_com_o_mesmo_token(api):
+    """Fora a prova, as duas portas sao o mesmo servidor: mesmo token, mesmas rotas, mesmo limitador."""
+    for p in (api.porta, api.porta_prova):
+        assert api.chama("GET", "/v1/projeto/listar", token=None, na_porta=p)[0] == 401, p
+        assert api.chama("GET", "/v1/projeto/listar", na_porta=p)[0] == 200, p
+        s, j, _, _ = mcp(api, "tools/list", na_porta=p)
+        assert s == 200 and j["result"]["tools"], p
+
+
+def test_principal_sobe_a_porta_da_prova_so_em_127_0_0_1(mundo):
+    fonte = inspect.getsource(mundo.m.principal)
+    assert "porta_prova=a.porta_prova" in fonte and "servidor_prova.serve_forever" in fonte
+    assert mundo.m.PORTA_PROVA_PADRAO == 20140 and mundo.m.PORTA_PADRAO == 20130
+    srv = mundo.m.cria_servidor(mundo.ponte, TOKEN, 0, porta_prova=0)
+    try:
+        assert srv.servidor_prova.server_address[0] == "127.0.0.1" and srv.servidor_prova.responde_prova is True
+        assert srv.responde_prova is False
+    finally:
+        srv.servidor_prova.server_close()
+        srv.server_close()
 
 
 def test_muitas_tentativas_com_token_errado_travam_por_um_minuto(api):
@@ -573,7 +628,8 @@ def test_acao_pc_roda_comando_fixo_da_lista(mundo):
     mundo.ponte._executa = ex
     r = mundo.ponte.acao_pc("microfone-celular-mudo")
     (g, _), (cmd, kw) = ex.cmds  # 1o: adb-remoto garantir (cabo ou Tailscale); 2o: a acao
-    assert g[-2:] == [str(mundo.proj / "scripts" / "adb-remoto.py"), "garantir"]
+    # 29/11/2026: a ponte pede --manter-viva (nunca derruba a conexao viva do A12 por haver uma via melhor)
+    assert g[-3:] == [str(mundo.proj / "scripts" / "adb-remoto.py"), "garantir", "--manter-viva"]
     assert cmd[-2:] == [str(mundo.proj / "scripts" / "microfone-bt.py"), "celular-mudo"] and cmd[1] == "-B"
     assert r["saida"] == "Microfone: MUDO" and r["codigo_de_saida"] == 0 and kw["timeout"] == mundo.m.MAX_ACAO_S
     assert "shell" not in kw and kw["stdin"] is not None
@@ -584,14 +640,29 @@ def test_acao_pc_sem_cabo_conecta_pela_tailscale_e_solta_no_fim(mundo):
     mundo.ponte._executa = ex
     mundo.ponte.acao_pc("microfone-celular-mudo")
     nomes = [c[-1] for c, _ in ex.cmds]
-    assert nomes == ["garantir", "celular-mudo", "soltar"]
+    assert nomes == ["--manter-viva", "celular-mudo", "soltar"]
+
+
+def test_acao_pc_garantir_que_estoura_o_tempo_solta_a_conexao(mundo):
+    """29/11/2026 (revisao): o garantir morto no meio pode ter deixado um `adb connect` aberto: o soltar fecha."""
+    cmds = []
+
+    def ex(cmd, **kw):
+        cmds.append((cmd, kw))
+        if cmd[-2:] == ["garantir", "--manter-viva"]:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return types.SimpleNamespace(stdout="ok", stderr="", returncode=0)
+    mundo.ponte._executa = ex
+    mundo.ponte.acao_pc("microfone-celular-mudo")
+    assert [c[-1] for c, _ in cmds] == ["--manter-viva", "celular-mudo", "soltar"]
+    assert cmds[0][1]["timeout"] == mundo.m.MAX_GARANTIR_S >= 120
 
 
 def test_acao_pc_com_cabo_nao_solta_nada(mundo):
     ex = _Exec("cabo")
     mundo.ponte._executa = ex
     mundo.ponte.acao_pc("microfone-celular-mudo")
-    assert [c[-1] for c, _ in ex.cmds] == ["garantir", "celular-mudo"]
+    assert [c[-1] for c, _ in ex.cmds] == ["--manter-viva", "celular-mudo"]
 
 
 def test_acao_pc_da_ia_do_pc_nao_mexe_no_adb(mundo):
@@ -680,3 +751,18 @@ def test_acoes_do_obs_tem_lista_fechada_sem_argumento_livre(mundo):
     for k, (desc, script, *args) in obs.items():
         assert script == "webcam-celular.py" and desc
         assert all(a.startswith("--") or a in ("iniciar", "gravar", "parar", "parar-gravacao", "status", "live", "parar-live", "verificar") for a in args), k
+
+
+def test_porta_da_prova_ocupada_por_outro_processo_falha_na_subida(mundo):
+    """29/11/2026: a 20132 era do OmniRoute e, com SO_REUSEADDR no Windows, a ponte "subia" dividindo a porta. Agora a
+    porta ocupada por outro dono e' erro (e a porta principal nao fica presa)."""
+    import socket as so
+    dono = so.socket(so.AF_INET, so.SOCK_STREAM)
+    dono.bind(("127.0.0.1", 0))
+    dono.listen(1)
+    ocupada = dono.getsockname()[1]
+    try:
+        with pytest.raises(OSError):
+            mundo.m.cria_servidor(mundo.ponte, TOKEN, 0, porta_prova=ocupada)
+    finally:
+        dono.close()

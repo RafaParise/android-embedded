@@ -47,7 +47,7 @@ def estado(pkg):
 PACOTES = [
     ("Etapa 1", "com.google.android.inputmethod.latin", "trocar:helium314.keyboard", "teclado Google (Gboard) trocado pelo HeliBoard, que e o padrao; o Gboard fica desativado"),
     ("Etapa 1", "com.sec.android.inputmethod", "desativar", "nome inexistente: o teclado Samsung e com.samsung.android.honeyboard"),
-    ("Etapa 1", "com.samsung.android.honeyboard", "trocar:helium314.keyboard", "teclado Samsung trocado pelo HeliBoard (padrao)"),
+    ("Etapa 1", "com.samsung.android.honeyboard", "manter", "29/11/2026: VOLTOU e e o padrao com teclado fisico (Dell ABNT2): a camada de layout fisico da One UI so aplica o layout Brasileiro com o Samsung Keyboard; com o HeliBoard o c virava ; (o HeliBoard fica instalado para a tela). Nao remover de novo."),
     ("Etapa 1", "com.sec.android.app.camera", "trocar:net.sourceforge.opencamera", "regra v1 'NAO TOQUE'; trocado por pedido posterior do Rafael"),
     ("Etapa 1", "com.samsung.android.app.contacts", "trocar:org.fossify.contacts", "regra v1 'NAO TOQUE'; trocado por pedido posterior; dados ficam no provedor de contatos"),
     ("Etapa 1", "com.sec.android.app.popupcalculator", "trocar:org.fossify.math", "regra v1 'NAO TOQUE'; trocado por pedido posterior"),
@@ -95,7 +95,7 @@ PACOTES = [
     ("Fase 4", "com.sec.android.gallery3d", "trocar:org.fossify.gallery", "UAD-ng: 'dependencia da camera'; testado com o Open Camera"),
     ("Fase 4", "com.sec.android.app.myfiles", "trocar:org.fossify.filemanager", "UAD-ng: perde formatar/desmontar o SD nas Configuracoes (o PC formata)"),
     ("Fase 4", "com.sec.android.app.music", "desativar", "Samsung Music"),
-    ("Apps", "org.videolan.vlc", "foss", "substituto do LarkPlayer"),
+    ("Apps", "org.videolan.vlc", "foss", "VLC: app unico de musica e video (03/12); Just Player e Fossify Music desativados (lote FOSS-player)"),
     ("Apps", "org.documentfoundation.libreoffice", "foss", "suite Office FOSS: LibreOffice Viewer (sem permissao de internet; abre docx, xlsx, pptx, odt; edicao so experimental)"),
     ("Apps", "com.gitlab.mudlej.MjPdfReader", "foss", "leitor de PDF"),
     ("Apps", "helium314.keyboard", "foss", "teclado (HeliBoard, derivado do OpenBoard)"),

@@ -32,7 +32,9 @@ COMPONENTE = PACOTE + "/" + PACOTE + ".Papel"
 PASTA = "/sdcard/Android/data/" + PACOTE + "/files"
 APK = pathlib.Path(__file__).resolve().parent.parent / "diagnostico" / "papel.apk"  # fora do git (o sync recusa .apk)
 COMPILAR = pathlib.Path(__file__).resolve().parent / "celular-kit" / "papel" / "compilar.ps1"
-IMAGEM_PADRAO = pathlib.Path.home() / "Pictures" / "Papel-de-parede" / "celular-2844x1600.png"
+# 30/11/2026: no Linux a pasta de imagens e' ~/Imagens (a "Pictures" do Windows)
+IMAGEM_PADRAO = (pathlib.Path.home() / ("Pictures" if (pathlib.Path.home() / "Pictures").is_dir() else "Imagens")
+                 / "Papel-de-parede" / "celular-2844x1600.png")
 ALTURA_MAX = 1600
 _executa = subprocess.run  # os testes trocam por um falso
 

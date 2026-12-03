@@ -24,9 +24,11 @@ import zipfile
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
 
 CHAVE_FDROID = "43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab"
-OPENSSL = r"C:\Program Files\Git\usr\bin\openssl.exe"
+OPENSSL = (r"C:\Program Files\Git\usr\bin\openssl.exe" if sys.platform == "win32"
+           else (__import__("shutil").which("openssl") or "openssl"))  # Linux: 30/11/2026
 PADRAO = ["net.sourceforge.opencamera", "app.organicmaps", "org.fossify.gallery", "org.fossify.filemanager",
-          "org.videolan.vlc", "com.gitlab.mudlej.MjPdfReader", "helium314.keyboard", "com.junkfood.seal"]
+          "org.videolan.vlc", "com.gitlab.mudlej.MjPdfReader", "helium314.keyboard",
+          "com.junkfood.seal"]
 UA = {"User-Agent": "Mozilla/5.0 (fdroid-baixar.py; uso pessoal)"}
 SDK_DO_APARELHO = 31  # Android 12
 

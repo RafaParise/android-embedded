@@ -12,7 +12,7 @@
 # Precisa da Tailscale ligada e de PONTE_PC_TOKEN em ~/.qwen/.env. Variaveis: IA_PC_IP (padrao 100.64.0.1), PONTE_URL (padrao http://<IA_PC_IP>:20130), IA_CONECTA (segundos para conectar; padrao 10).
 # O PC grava cada entrega como arquivo NOVO "NAO REVISADO"; entrega com cara de segredo (chave, token, senha) e recusada e nao e reenviada.
 ent="$HOME/kit/caixa-de-entrada"; sai="$HOME/kit/caixa-de-saida"
-URL="${PONTE_URL:-http://${IA_PC_IP:-100.64.0.1}:20130}"
+URL="${PONTE_URL:-$(command -v cel >/dev/null 2>&1 && cel pc-url 2>/dev/null || echo "http://${IA_PC_IP:-100.64.0.1}:20130")}"
 TAB=$(printf '\t')
 CONECTA="${IA_CONECTA:-10}"   # segundos para conectar ao PC: o 1o pacote depois de um tempo parado leva ~3 s ou mais (Tailscale e Wi-Fi acordando; medido em 31/10) e em dados moveis pode ser pior
 case "$CONECTA" in ''|*[!0-9]*) CONECTA=10 ;; esac

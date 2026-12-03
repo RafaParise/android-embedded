@@ -10,6 +10,7 @@ import pytest
 def wc(importa_script, monkeypatch):
     m = importa_script("webcam-celular.py")
     monkeypatch.setattr(m, "dmz_aberta", lambda: False)  # nada de rede de verdade nos testes
+    monkeypatch.setattr(m, "tailscale_sem_root", lambda: False)  # 30/11/2026: o PC de testes pode estar no Linux sem root
     return m
 
 
@@ -29,7 +30,8 @@ def test_obs_abre_com_perfil_proprio_e_camera_virtual(wc):
     assert "--startvirtualcam" in a
 
 
-def test_colecao_captura_a_janela_pelo_titulo_e_ocupa_o_quadro(wc):
+def test_colecao_captura_a_janela_pelo_titulo_e_ocupa_o_quadro(wc, monkeypatch):
+    monkeypatch.setattr(wc, "NO_WINDOWS", True)  # o cenario do Windows (o teste roda no WSL/Linux)
     c = json.loads(json.dumps(wc.colecao()))
     janela = next(s for s in c["sources"] if s["id"] == "window_capture")
     assert janela["settings"]["window"].startswith(wc.TITULO + ":") and janela["settings"]["priority"] == 1
@@ -37,6 +39,15 @@ def test_colecao_captura_a_janela_pelo_titulo_e_ocupa_o_quadro(wc):
     item = cena["settings"]["items"][0]
     assert item["name"] == janela["name"] and item["bounds"] == {"x": 1280.0, "y": 720.0} and item["bounds_type"] == 2
     assert c["current_scene"] == cena["name"]
+
+
+def test_colecao_no_linux_pega_a_janela_pelo_pipewire(wc, monkeypatch):
+    monkeypatch.setattr(wc, "NO_WINDOWS", False)
+    c = json.loads(json.dumps(wc.colecao()))
+    janela = next(s for s in c["sources"] if s["id"] == "pipewire-window-capture-source")
+    cena = next(s for s in c["sources"] if s["id"] == "scene")
+    assert cena["settings"]["items"][0]["name"] == janela["name"]
+    assert "flatpak" in wc.args_obs()[0] and "--startvirtualcam" in wc.args_obs()
 
 
 def test_prepara_grava_so_arquivos_proprios_e_preserva_os_do_rafael(wc, tmp_path):
@@ -370,3 +381,34 @@ def test_corrige_faixas_com_obs_fechado(wc, monkeypatch):
     monkeypatch.setattr(wc, "mede_faixas", lambda entrada, segundos=3: None)
     monkeypatch.setattr(wc, "no_obs", lambda acao, tentativas=1: None)
     assert wc.corrige_faixas() is None
+
+
+def test_apps_com_camera_le_so_os_clientes_ativos(wc):
+    """30/11/2026: a webcam falhava sem dizer que o Teams estava com a camera."""
+    saida = ("Active Camera Clients:\n[\n(Camera ID: 1, PID: 3, Client Package Name: com.microsoft.teams, x: {0})\n]\n"
+             "Allowed user IDs: 0\nREJECT ... Client Package Name: com.outro.app\n")
+    assert wc.apps_com_camera(saida) == ["com.microsoft.teams"]
+    assert wc.apps_com_camera("") == []
+
+
+def test_linux_mantem_a_janela_escolhida_no_obs(wc, monkeypatch, tmp_path):
+    """30/11/2026: regravar a colecao apagava o RestoreToken e o KDE perguntava a janela toda vez."""
+    monkeypatch.setattr(wc, "NO_WINDOWS", False)
+    wc.prepara_obs(tmp_path)
+    arq = tmp_path / "basic" / "scenes" / f"{wc.ARQ}.json"
+    c = json.loads(arq.read_text(encoding="utf-8"))
+    next(s for s in c["sources"] if s["id"].startswith("pipewire"))["settings"]["RestoreToken"] = "abc"
+    arq.write_text(json.dumps(c), encoding="utf-8")
+    wc.prepara_obs(tmp_path)
+    c = json.loads(arq.read_text(encoding="utf-8"))
+    assert next(s for s in c["sources"] if s["id"].startswith("pipewire"))["settings"]["RestoreToken"] == "abc"
+
+
+@pytest.mark.parametrize("som, esperado", [(False, []), (True, ["pulse_output_capture"])])
+def test_linux_nao_usa_a_fonte_de_som_do_windows(wc, monkeypatch, tmp_path, som, esperado):
+    monkeypatch.setattr(wc, "NO_WINDOWS", False)
+    wc.prepara_obs(tmp_path, som=som)
+    c = json.loads((tmp_path / "basic" / "scenes" / f"{wc.ARQ}.json").read_text(encoding="utf-8"))
+    assert [s["id"] for s in c["sources"] if s["name"] == "Som do celular"] == esperado
+    itens = next(s for s in c["sources"] if s["id"] == "scene")["settings"]["items"]
+    assert len(itens) == 1 + len(esperado)

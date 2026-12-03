@@ -1,0 +1,46 @@
+# hosts-telemetria.txt - dominios de telemetria e anuncios que o "rede-root hosts aplicar" bloqueia (etapa 2, com root).
+# Formato: um dominio por linha; cada bloco comeca com "# FONTE:"; "#" comenta. O rede-root RECUSA a lista INTEIRA se
+# algum dominio cair nos essenciais (gov.br, SED/Sala do Futuro, bancos, Play/gms, login do Wi-Fi da escola, Tailscale,
+# WhatsApp, Microsoft da conta SEDUC, atualizacao do sistema Samsung) ou se faltar o "# FONTE:" antes dele.
+# Aplicar (com root): rede-root hosts aplicar --aplicar     Desfazer: rede-root hosts desfazer --aplicar
+# Estado em 01/12/2026: NADA testado no A12 [Palpite ate a etapa 2]. As fontes abaixo sao listas publicas conhecidas;
+# a presenca de cada dominio nelas NAO foi conferida linha a linha hoje [Provavel]. Conferir antes da etapa 2:
+#   curl -s https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts | grep -c -F -f <(grep -v '^#' hosts-telemetria.txt)
+# Fora de proposito (podem quebrar banco, login ou atalho de app; NAO entram): graph.facebook.com, connect.facebook.net,
+#   app.adjust.com, *.appsflyer.com, firebase*.googleapis.com, *.crashlytics.com, googletagmanager.com.
+
+# FONTE: [Provavel] Samsung Analytics / anuncios Samsung - StevenBlack/hosts (github.com/StevenBlack/hosts, MIT) e
+# listas comunitarias de telemetria Samsung; samsungads/samsungacr aparecem nas listas de Smart TV e no One UI.
+samsung-com.112.2o7.net
+smetrics.samsung.com
+nmetrics.samsung.com
+dc.di.atlas.samsung.com
+samsungads.com
+config.samsungads.com
+samsungadhub.com
+ad.samsungadhub.com
+samsungacr.com
+log-config.samsungacr.com
+
+# FONTE: [Provavel] anuncios e medicao do Google - AdAway (adaway.org/hosts.txt) e StevenBlack/hosts.
+# Nao entram: play.googleapis.com, *.gstatic.com, fcm/firebase (Play, push e o teste de portal do Wi-Fi dependem deles).
+googleads.g.doubleclick.net
+ad.doubleclick.net
+pagead2.googlesyndication.com
+tpc.googlesyndication.com
+adservice.google.com
+www.googleadservices.com
+partner.googleadservices.com
+www.google-analytics.com
+ssl.google-analytics.com
+app-measurement.com
+
+# FONTE: [Provavel] Meta Audience Network e pixel - StevenBlack/hosts (bloco Facebook/ads).
+# Nao entram graph.facebook.com nem connect.facebook.net: login com Facebook e WhatsApp Business quebrariam.
+an.facebook.com
+pixel.facebook.com
+
+# FONTE: [Provavel] SDKs de analytics de terceiros - StevenBlack/hosts e AdAway.
+api.mixpanel.com
+api2.amplitude.com
+data.flurry.com

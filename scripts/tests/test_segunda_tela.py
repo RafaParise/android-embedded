@@ -18,6 +18,7 @@ def m(tmp_path):
     spec = importlib.util.spec_from_file_location("segunda_tela", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    mod.LINUX = False  # 30/11/2026: estes cenarios sao os do Sunshine do Windows (o PC agora roda Linux)
     e = {"cabo": True, "tcp": False, "sunshine": None, "chamadas": []}
     mod.estado = e
 
@@ -36,6 +37,8 @@ def m(tmp_path):
             return R(0, "")
         if cmd[3:] == ["shell", "getprop service.adb.tcp.port"]:
             return R(0, "5555")   # a porta sem fio ja aberta: o teste nao reinicia o adb do celular
+        if cmd[3:] == ["shell", "getprop ro.serialno"]:
+            return R(0, "SERIAL0001\n")  # 29/11/2026: o adb-remoto confere que o aparelho de rede e' o A12
         if cmd[3:5] == ["shell", "wm"] and cmd[5] == "size":   # o celular falso guarda o tamanho forcado
             if len(cmd) == 6:
                 return R(0, "Physical size: 720x1600" + ("\nOverride size: %s" % e["forcado"] if e.get("forcado") else ""))
@@ -64,6 +67,9 @@ def m(tmp_path):
     mod.scrcpy = lambda: "scrcpy.exe"
     mod.tamanho_monitor = lambda: (1440, 900)
     mod.MARCA = tmp_path / "preencher.marca"
+    mod.SUNSHINE_CONF = tmp_path / "sunshine.conf"   # o Sunshine de verdade fica em paz
+    mod.SUNSHINE_CONF.write_text("output_name = {x}\n", encoding="utf-8")
+    mod.COPIA_CONF = tmp_path / "sunshine.conf.original"
     mod.VIGIA_TV_LOG = tmp_path / "vigia-tv.log"   # o registro de verdade fica em paz
     mod.INTERVALO = 0.01
     mod.onde_esta = lambda titulo: None  # sem janela real: a vigia nao faz nada nos testes antigos
@@ -408,3 +414,84 @@ def test_cabo_solto_no_meio_segue_pela_tailscale(m):
     assert c1[1:3] == ["-s", "RQ8"] and "--stay-awake" in c1
     assert c2[1:3] == ["-s", "100.99.1.2:5555"] and "--stay-awake" not in c2
 
+
+
+def test_pc_ajusta_o_teto_pela_conexao_e_guarda_o_original(m):
+    m.estado["sunshine"] = True
+    assert m.main(["pc"]) == 0
+    conf = m.SUNSHINE_CONF.read_text(encoding="utf-8")
+    assert "output_name = {x}" in conf and "max_bitrate = 15000" in conf and "amd_enforce_hrd = enabled" in conf  # cabo = usb
+    assert m.COPIA_CONF.read_text(encoding="utf-8") == "output_name = {x}\n"
+    assert ["sc", "start", "SunshineService"] in m.estado["chamadas"]
+
+
+def test_perfil_igual_nao_reinicia_e_transmitindo_nao_derruba(m):
+    m.aplicar_perfil("dados")
+    m.estado["chamadas"].clear()
+    assert m.aplicar_perfil("dados")[0] is False and m.estado["chamadas"] == []
+    (m.SUNSHINE_CONF.with_name("sunshine.log")).write_text("x CLIENT CONNECTED\n", encoding="utf-8")
+    mudou, msg = m.aplicar_perfil("wifi")
+    assert mudou and "vale ao sair" in msg and ["sc", "stop", "SunshineService"] not in m.estado["chamadas"]
+    assert m.COPIA_CONF.read_text(encoding="utf-8") == "output_name = {x}\n", "a copia e sempre a original"
+
+
+def test_sem_cabo_le_a_conexao_do_celular(m):
+    m.estado["cabo"] = False
+    assert m.caminho_do_celular("100.99.1.2:5555") == "dados"
+    antigo = m._executa
+    m._executa = lambda cmd, **kw: m.estado.__class__ and (type("R", (), {"returncode": 0, "stdout": "1", "stderr": ""})()
+                                                            if "dumpsys" in " ".join(cmd) else antigo(cmd, **kw))
+    assert m.caminho_do_celular("100.99.1.2:5555") == "wifi"
+
+
+def test_so_pelo_cabo_cria_e_desfaz_a_regra(m):
+    m.so_pelo_cabo(True)
+    cmds = [" ".join(c) for c in m.estado["chamadas"] if c[0] == "powershell"]
+    assert any("New-NetFirewallRule" in c and "-InterfaceAlias 'Wi-Fi'" in c and "Block" in c for c in cmds)
+    m.estado["chamadas"].clear()
+    m.so_pelo_cabo(False)
+    cmds = [" ".join(c) for c in m.estado["chamadas"] if c[0] == "powershell"]
+    assert any("Remove-NetFirewallRule" in c for c in cmds) and not any("New-NetFirewallRule" in c for c in cmds)
+
+
+def _tela(nome, w, h, virtual=False, monitores=1, tv=False, principal=False):
+    return {"nome": nome, "x": 0, "y": 0, "w": w, "h": h, "principal": principal, "tv": tv, "virtual": virtual, "monitores": monitores}
+
+
+def test_monitor_do_celular_volta_ao_tamanho_depois_de_duplicar(m):
+    feitos = []
+    m.modos_da_tela = lambda nome: ([(1920, 1080, 60), (1600, 720, 60)], None)
+    m.mudar_resolucao = lambda nome, w, h, hz: feitos.append((nome, w, h, hz)) or True
+    lista = [_tela("D1", 1920, 1080, principal=True), _tela("D9", 1920, 1080, virtual=True)]
+    assert m.vigia_celular_uma_volta(lista) == [("celular-tamanho", True)]
+    assert feitos == [("D9", 1600, 720, 60)]
+    assert m.vigia_celular_uma_volta([_tela("D1", 1920, 1080, principal=True), _tela("D9", 1600, 720, virtual=True)]) == []
+
+
+def test_celular_duplicado_sozinho_volta_a_estender(m):
+    m.estender_telas = lambda: True
+    lista = [_tela("D9", 1920, 1080, virtual=True, monitores=2, principal=True), _tela("D8", 1920, 1080, tv=True)]
+    assert m.vigia_celular_uma_volta(lista) == [("celular-estender", True)]
+    assert m.vigia_celular_uma_volta([_tela("D1", 1920, 1080)]) == [], "sem o celular nao faz nada"
+
+
+def test_sunshine_preso_no_monitor_1_refaz_a_sessao_uma_vez(m):
+    feitos = []
+    m.reiniciar_sessao_moonlight = lambda: feitos.append("sessao") or True
+    log = m.SUNSHINE_CONF.with_name("sunshine.log")
+    linhas = lambda *xs: log.write_text(chr(10).join(xs) + chr(10), encoding="utf-8")
+    linhas("CLIENT CONNECTED", "Capture size : 1600x720", "Desktop resolution [1440x900]")
+    lista = [_tela("D1", 1440, 900, principal=True), _tela("D9", 1600, 720, virtual=True)]
+    assert m.vigia_celular_uma_volta(lista) == [("celular-sessao", True)] and feitos == ["sessao"]
+    assert m.vigia_celular_uma_volta(lista) == [] and feitos == ["sessao"], "uma vez por sessao, nunca em laco"
+    linhas("x", "CLIENT CONNECTED", "Desktop resolution [1440x900]", "Capture size : 1600x720")
+    assert m.vigia_celular_uma_volta(lista) == [], "capturando o celular: nada a fazer"
+    linhas("CLIENT CONNECTED", "Desktop resolution [1440x900]", "CLIENT DISCONNECTED")
+    assert m.vigia_celular_uma_volta(lista) == [], "sem sessao: nada a fazer"
+
+
+def test_tela_claude_desligada_nunca_fotografa_a_tela_do_celular(m, tmp_path, capsys):
+    m.TELA_CLAUDE = tmp_path / "tela-claude.txt"   # nao existe = desligada
+    assert m.tela_claude_foto(str(tmp_path / "f.png")) == 1
+    assert "desligada" in capsys.readouterr().out
+    assert not any("screencap" in " ".join(c) for c in m.estado["chamadas"])

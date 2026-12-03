@@ -2,6 +2,17 @@
 
 Projeto falso em pasta temporaria; o indice tambem (PROJETOS_DIR). Nada do PC de verdade e lido.
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import importlib.util
 import pathlib
 import subprocess
@@ -10,7 +21,7 @@ import types
 import pytest
 
 PROJETOS_PY = next((p for p in (pathlib.Path("/mnt/c/Projetos/univo-windows/bin/projetos.py"),
-                                pathlib.Path(r"C:\Projetos\univo-windows\bin\projetos.py")) if p.is_file()), None)
+                                pathlib.Path(_CAMINHO_PC('Projetos', 'univo-windows', 'bin', 'projetos.py'))) if p.is_file()), None)
 pytestmark = pytest.mark.skipif(PROJETOS_PY is None, reason="precisa do univo-windows\\bin\\projetos.py")
 SEGREDO_FALSO = "sk-or-v1-" + "a1" * 20
 

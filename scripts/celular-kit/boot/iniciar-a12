@@ -6,10 +6,16 @@ PATH="$HOME/bin:/data/data/com.termux/files/usr/bin:$PATH"
 LOG="$HOME/.cache/saida/boot.log"
 A12M_LIGAR='[ -x /data/local/tmp/a12m/a12m ] && { setsid nohup /data/local/tmp/a12m/a12m vigiar >/dev/null 2>&1 </dev/null & echo ligado; } || echo "sem o binario"'
 mkdir -p "$HOME/.cache/saida"
+# 29/11/2026 (revisao): o sshd sobe sempre so em 127.0.0.1 e sem senha (o -o vale mais que o sshd_config) e NAO sobe se o
+# Rafael o desligou (`cel ssh desligar` grava ~/.cache/cel-ssh-desligado; `cel ssh ligar` apaga)
+sobe_sshd() { [ -e "$HOME/.cache/cel-ssh-desligado" ] || pgrep -x sshd >/dev/null 2>&1 || sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no; }
 {
   echo "$(date '+%Y-%m-%d %H:%M:%S') boot: inicio"
-  pgrep -x sshd >/dev/null 2>&1 || sshd
-  if pgrep -x sshd >/dev/null 2>&1; then s="sshd ok"; else s="sshd NAO subiu"; fi
+  # 29/11/2026 (revisao): o celular reiniciou com o Wi-Fi desligado pelo modo cabo: religa (cel cabo saiu usa o Termux:API
+  # antes do adb e so apaga a marca com o Wi-Fi ligado de verdade). Se o cabo ainda estiver ali, `cel cabo ligar` desliga de novo.
+  [ -e "$HOME/.cache/cel-cabo-desligou-wifi" ] && command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(timeout 90 cel cabo saiu 2>&1 | tr '\n' ' ')"
+  sobe_sshd
+  if [ -e "$HOME/.cache/cel-ssh-desligado" ]; then s="sshd desligado pelo Rafael"; elif pgrep -x sshd >/dev/null 2>&1; then s="sshd ok"; else s="sshd NAO subiu"; fi
   g=$(saida guarda 2>&1); rc=$?   # rc 1 = saida nao pedida (nada a vigiar) ou guarda que nao subiu: o texto de $g diz qual
   echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $s; guarda: rc=$rc $(printf '%s' "$g" | tr '\n' ' ')"
   command -v guarda >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: vigia de arquivos: $(guarda ligar 2>&1 | tr '\n' ' ')"
@@ -21,6 +27,8 @@ mkdir -p "$HOME/.cache/saida"
   [ -f "$HOME/univo-sync/ligar_pc.py" ] && command -v ligar-pc >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(ligar-pc servir-ligar 2>&1)"
   # vigia da TV (12/11/2026): captura de tela ativa = celular na proporcao da TV; parou = volta
   command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(cel tv vigia ligar 2>&1 | head -n 1)"
+  # servidor do celular (29/11/2026): se o Rafael o deixou ligado (botao Servidor ou `cel servidor ligar`), volta sozinho
+  [ -f "$HOME/.cache/cel-servidor-manter" ] && command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(cel servidor ligar 2>&1 | tail -n 1)"
   # vigia do motor a12m (20/11/2026): episodios de pressao; roda como shell pelo adb do proprio celular (cel sh).
   # Morre quando o adbd reinicia (cabo): a volta de hora em hora abaixo o religa; a trava do a12m impede 2 copias.
   command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: motor a12m: $(timeout 60 cel sh "$A12M_LIGAR" 2>&1 | head -n 1)"
@@ -33,12 +41,13 @@ while :; do
   sleep 3600
   hora=$((hora + 1)); [ $((hora % 6)) = 0 ] && alimenta
   # de hora em hora: se o Android tiver matado um dos dois, sobe de novo (nao faz rede e nao acorda o aparelho: o sleep congela com a CPU parada)
-  pgrep -x sshd >/dev/null 2>&1 || sshd
+  sobe_sshd
   saida guarda >/dev/null 2>&1
   command -v guarda >/dev/null 2>&1 && guarda ligar >/dev/null 2>&1
   [ -f "$HOME/arena-repasse/repasse_proprio.py" ] && command -v repasse >/dev/null 2>&1 && repasse ligar >/dev/null 2>&1
   [ -f "$HOME/univo-sync/sentinela_a12.py" ] && command -v sentinela >/dev/null 2>&1 && sentinela ligar >/dev/null 2>&1
   [ -f "$HOME/univo-sync/ligar_pc.py" ] && command -v ligar-pc >/dev/null 2>&1 && ligar-pc servir-ligar >/dev/null 2>&1
   command -v cel >/dev/null 2>&1 && cel tv vigia ligar >/dev/null 2>&1
+  [ -f "$HOME/.cache/cel-servidor-manter" ] && command -v cel >/dev/null 2>&1 && cel servidor ligar >/dev/null 2>&1
   command -v cel >/dev/null 2>&1 && timeout 60 cel sh "$A12M_LIGAR" >/dev/null 2>&1
 done

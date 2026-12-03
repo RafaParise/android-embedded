@@ -10,6 +10,8 @@ import subprocess
 import threading
 import urllib.parse
 
+import os
+
 import pytest
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -286,6 +288,7 @@ def som(amb):
     s.fecha()
 
 
+@pytest.mark.skipif(os.path.exists("/usr/bin/ffmpeg"), reason="o PATH do teste inclui /usr/bin e este sistema (Bazzite) ja traz ffmpeg; no WSL nao ha")
 def test_som_sem_ffmpeg_ensina_a_instalar(amb):
     rc, out = amb.roda("tela", "--som")  # sem ffmpeg no PATH do teste
     assert rc == 1 and "pkg install ffmpeg" in out

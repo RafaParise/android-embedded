@@ -254,6 +254,20 @@ def test_pendente_e_varrido_quando_o_pc_volta(cel):
     assert (cel.base / "marca").exists() and str(a) in cel.enviados()
 
 
+def test_vigia_de_pastas_morto_nao_vira_laco_girando(cel):
+    """03/12/2026: o inotifywait morreu (Termux sem a permissao do cartao) e o laco girou sem parar a noite toda
+    (read em fim de arquivo volta na hora): 18% de CPU e um `pm list packages` por volta."""
+    falso = cel.tmp / "bin" / "inotifywait"
+    falso.write_text("#!/bin/bash\nexit 1\n")
+    falso.chmod(0o755)
+    contador = cel.tmp / "pm-chamadas"
+    (cel.tmp / "bin" / "pm").write_text(f'#!/bin/bash\necho x >> "{contador}"\n')
+    _laco(cel, inotify_pronto=True, GUARDA_CICLO="600")
+    chamadas = len(contador.read_text().splitlines()) if contador.exists() else 0
+    assert chamadas <= 2, f"{chamadas} voltas em 3 s: o laco girou sem esperar"
+    assert "parou" in (cel.base / "registro").read_text()
+
+
 def test_laco_isola_o_infectado(cel):
     a = cel.baixou / "m.apk"
     a.write_text("x")

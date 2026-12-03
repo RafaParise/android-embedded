@@ -1,6 +1,7 @@
 """Testes de scripts/obs-estudio.py: ajustes que garantem fluidez, nada do OBS do Rafael perdido e relatorio de perdas que nao mente."""
 import configparser
 import json
+import pathlib
 import zipfile
 
 import pytest
@@ -9,7 +10,166 @@ import pytest
 @pytest.fixture
 def oe(importa_script, monkeypatch):
     m = importa_script("obs-estudio.py")
+    monkeypatch.setattr(m, "NO_WINDOWS", True)  # estes testes descrevem o OBS do Windows (rodam no WSL/Linux)
     return m
+
+
+def test_no_linux_vira_vaapi_vkcapture_e_pipewire(importa_script, monkeypatch):
+    m = importa_script("obs-estudio.py")
+    monkeypatch.setattr(m, "NO_WINDOWS", False)
+    assert m.codificador()["vaapi_device"].startswith("/dev/dri/")
+    ids = {s["name"]: s["id"] for s in m.colecao()["sources"]}
+    assert ids["Jogo em Tela Cheia"] == "vkcapture-source" and ids["Tela do PC"] == "pipewire-screen-capture-source"
+    assert ids["Webcam do Celular"] == "pipewire-window-capture-source" and ids["Texto Volto Ja"] == "text_ft2_source_v2"
+    assert m.colecao()["AuxAudioDevice1"]["id"] == "pulse_input_capture"
+
+
+@pytest.fixture
+def lx(importa_script, monkeypatch):
+    m = importa_script("obs-estudio.py")
+    monkeypatch.setattr(m, "NO_WINDOWS", False)
+    return m
+
+
+def test_linux_vbr_com_teto_acima_da_media_e_perfil_high(lx):
+    c = lx.codificador()
+    assert c["rate_control"] == "VBR" and c["bitrate"] == 25000 and c["maxrate"] > c["bitrate"] and c["profile"] == 100
+    live = lx.codificador_live()
+    assert live["rate_control"] == "CBR" and live["profile"] == 100 and live["maxrate"] == live["bitrate"] == 6000
+
+
+def test_linux_uma_captura_de_jogo_com_a_tela_por_baixo_de_reserva(lx):
+    c = lx.colecao()
+    f = {s["name"]: s for s in c["sources"]}
+    assert "Jogo em Janela (NFS U2)" not in f
+    for cena_ in ("1 Jogo", "2 Jogo com Webcam"):
+        itens = [i["name"] for i in f[cena_]["settings"]["items"]]
+        assert itens[:2] == ["Tela do PC", "Jogo em Tela Cheia"]  # o primeiro item fica embaixo
+    for s in f.values():
+        if s["id"] == "scene":
+            assert all(i["name"] in f for i in s["settings"]["items"])
+    assert f["Texto Volto Ja"]["settings"]["font"]["face"] == "Noto Sans"
+
+
+def test_linux_acha_os_canais_do_jbl_pelo_pactl(lx):
+    sinks = ("54\talsa_output.usb-Harman_International_Inc_JBL_Quantum810_Wireless-00.stereo-game-output\tPipeWire\n"
+             "55\talsa_output.usb-Harman_International_Inc_JBL_Quantum810_Wireless-00.stereo-chat-output\tPipeWire\n")
+    sources = ("56\talsa_input.usb-Harman_International_Inc_JBL_Quantum810_Wireless-00.mono-chat-input\tPipeWire\n"
+               "57\talsa_output.usb-Harman_International_Inc_JBL_Quantum810_Wireless-00.stereo-game-output.monitor\tPipeWire\n")
+    d = lx.escolhe_jbl(lx.dispositivos_pipewire(sinks, sources))
+    assert d["jogo"].endswith("stereo-game-output.monitor") and d["chat"].endswith("stereo-chat-output.monitor")
+    assert d["mic"].endswith("mono-chat-input")
+    assert lx.escolhe_jbl(lx.dispositivos_pipewire("1\talsa_output.pci.hdmi\tPipeWire\n", "")) == \
+        {"jogo": "default", "chat": "default", "mic": "default"}
+    c = lx.colecao(disp=d)  # e o canal escolhido chega na fonte do OBS
+    assert c["DesktopAudioDevice2"]["settings"]["device_id"] == d["chat"] and c["AuxAudioDevice1"]["settings"]["device_id"] == d["mic"]
+    assert lx.colecao_aula(d)["DesktopAudioDevice1"]["settings"]["device_id"] == d["jogo"]
+
+
+def test_linux_regravar_a_colecao_guarda_a_permissao_do_kde(lx, tmp_path):
+    velho = tmp_path / "Estudio.json"
+    velho.write_text(json.dumps({"sources": [
+        {"name": "Tela do PC", "id": "pipewire-screen-capture-source", "settings": {"RestoreToken": "T1"}},
+        {"name": "Webcam do Celular", "id": "pipewire-window-capture-source", "settings": {"RestoreToken": "T2"}}]}), encoding="utf-8")
+    f = {s["name"]: s for s in lx.herda_tokens(lx.colecao(), velho)["sources"]}
+    assert f["Tela do PC"]["settings"]["RestoreToken"] == "T1" and f["Webcam do Celular"]["settings"]["RestoreToken"] == "T2"
+    assert "RestoreToken" not in f["Jogo em Tela Cheia"]["settings"]
+
+
+def test_linux_global_sem_locations_do_windows(lx, tmp_path):
+    g = tmp_path / "global.ini"
+    g.write_text("[General]\nMaxLogs=10\n\n[Video]\nRenderer=Direct3D 11\n\n[Locations]\nConfiguration=/home/R\\\\AppData\\\\Roaming\n"
+                 "Profiles=/home/R\\\\AppData\\\\Roaming\n\n[PropertiesWindow]\ncx=720\n", encoding="utf-8")
+    assert lx.limpa_global(g) is True
+    t = g.read_text(encoding="utf-8")
+    assert "Locations" not in t and "AppData" not in t and "Direct3D" not in t and "MaxLogs=10" in t and "cx=720" in t
+    assert lx.limpa_global(g) is False
+
+
+def test_linux_aplicar_mantem_as_teclas_dele_e_cria_o_perfil_de_aulas(lx, tmp_path, monkeypatch):
+    base = obs_falso(tmp_path)
+    jogos = base / "basic" / "profiles" / "Gravar_Jogos"
+    jogos.mkdir(parents=True)
+    (jogos / "basic.ini").write_text('[Video]\nBaseCX=1\n\n[Hotkeys]\nOBSBasic.StartRecording={"bindings":[{"key":"OBS_KEY_HOME"}]}\n', encoding="utf-8")
+    lx.aplica(base, videos=tmp_path / "v" / "Jogos")
+    novo = (jogos / "basic.ini").read_text(encoding="utf-8")
+    assert "OBS_KEY_HOME" in novo and "OBS_KEY_F9" not in novo and "RecEncoder=ffmpeg_vaapi_tex" in novo
+    aula = base / "basic" / "profiles" / "Gravar_Aulas"
+    c = configparser.RawConfigParser()
+    c.optionxform = str
+    c.read_string((aula / "basic.ini").read_text(encoding="utf-8"))
+    assert c["Video"]["FPSCommon"] == "30" and c["AdvOut"]["RecTracks"] == "7" and c["AdvOut"]["Track2Name"] == "Som do PC"
+    assert json.loads((aula / "recordEncoder.json").read_text())["rate_control"] == "CQP"
+    assert (base / "basic" / "scenes" / "Aulas.json").exists() and (tmp_path / "v" / "Aulas").is_dir()
+
+
+def test_aulas_cinco_cenas_com_teclas_unicas_e_itens_validos(lx):
+    c = lx.colecao_aula()
+    nomes = [s["name"] for s in c["scene_order"]]
+    assert nomes == ["1 Tela com Webcam", "2 Só Tela", "3 Só Webcam", "4 Abertura", "5 Intervalo"]
+    f = {s["name"]: s for s in c["sources"]}
+    assert [f[n]["hotkeys"]["OBSBasic.SelectScene"][0]["key"] for n in nomes] == [f"OBS_KEY_{i}" for i in range(1, 6)]
+    for n in nomes:
+        assert all(i["name"] in f for i in f[n]["settings"]["items"])
+    assert c["DesktopAudioDevice1"]["name"] == "Som do PC" and c["DesktopAudioDevice1"]["mixers"] == 3 and c["AuxAudioDevice1"]["mixers"] == 5
+
+
+def test_atalhos_do_kde_tem_tecla_global_e_aspas_no_caminho(lx, tmp_path, monkeypatch):
+    monkeypatch.setattr(lx.shutil, "which", lambda _: None)
+    mesa, menu = tmp_path / "mesa", tmp_path / "menu"
+    mesa.mkdir()
+    lx.atalhos_linux(pathlib.Path("/x/Área de trabalho/scripts"), mesa, menu)
+    gravar = (menu / "parise-obs-gravar.desktop").read_text(encoding="utf-8")
+    assert "X-KDE-Shortcuts=Meta+Shift+R" in gravar and 'Exec=python3 "/x/Área de trabalho/scripts/obs-estudio.py" atalho gravar' in gravar
+    assert (mesa / "PC - Gravar aulas.desktop").exists() and (menu / "parise-pc-gravar-jogos.desktop").exists()
+    assert '--profile "Gravar Aulas"' in (menu / "parise-pc-gravar-aulas.desktop").read_text(encoding="utf-8")
+
+
+class _ObsFalso:
+    def __init__(self, gravando=False, fechado=False, erro=None):
+        self.gravando, self.fechado, self.erro, self.pedidos = gravando, fechado, erro, []
+
+    def __call__(self, **_):
+        return self
+
+    def __enter__(self):
+        if self.fechado:
+            raise self.erro("o OBS esta fechado (ou o websocket desligado)")
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def pede(self, tipo, dados=None):
+        self.pedidos.append(tipo)
+        if tipo == "GetRecordStatus":
+            return {"outputActive": self.gravando, "outputPaused": False}
+        if tipo == "StopRecord":
+            return {"outputPath": "/v/2026-12-01 Jogo.mp4"}
+        if tipo == "ToggleInputMute":
+            return {"inputMuted": True}
+        return {}
+
+
+def _ctl(obs):
+    class Ctl:
+        class ErroObs(Exception):
+            pass
+    obs.erro = Ctl.ErroObs
+    Ctl.Obs = obs
+    return Ctl
+
+
+def test_tecla_gravar_alterna_e_abre_o_obs_fechado_ja_gravando(lx, monkeypatch):
+    monkeypatch.setattr(lx, "avisa", lambda *a: None)
+    o = _ObsFalso(gravando=False)
+    assert lx.atalho("gravar", _ctl(o)) == 0 and "StartRecord" in o.pedidos
+    o = _ObsFalso(gravando=True)
+    assert lx.atalho("gravar", _ctl(o)) == 0 and "StopRecord" in o.pedidos
+    abriu = []
+    assert lx.atalho("gravar", _ctl(_ObsFalso(fechado=True)), abrir=lambda args, **k: abriu.append(args)) == 0
+    assert "--startrecording" in abriu[0] and "Gravar Jogos" in abriu[0]
+    assert lx.atalho("microfone", _ctl(_ObsFalso(fechado=True)), abrir=lambda *a, **k: abriu.append(1)) == 2 and len(abriu) == 1
 
 
 def ini(oe, tmp_path):

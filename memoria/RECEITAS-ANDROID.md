@@ -129,6 +129,7 @@ só grava VISÍVEL; por isso o `cel viagem` o abre numa JANELA FLUTUANTE (pop-up
 - Brilho automático (adaptável): JÁ ESTÁ DESLIGADO (`screen_brightness_mode` = 0, conferido em 05/11 21:05). "Onde configuro?": `cel abrir tela` (Configurações > Visor) e diga a ele "Brilho adaptável" lá dentro; não precisa buscar mais nada.
 - Lanterna: `cel lanterna ligar` / `cel lanterna desligar` (Termux:API; funciona sem a depuração sem fio). Não procure outra receita.
 - Rotação: `cel sh "settings put system accelerometer_rotation 1"` (1 = automática; o Rafael usa automática).
+- Noite com o Claude trabalhando (25/11/2026): o vigia da tela apagada pode morrer por falta de memória e a tela dorme e BLOQUEIA (aconteceu em várias manhãs). No cabo: `settings put global stay_on_while_plugged_in 3` (não dorme carregando) + `tela-apagada.py apagar`. Desfazer de manhã: `settings put global stay_on_while_plugged_in 0`. A captura (screencap) sai PRETA com a camada: para ver a tela, `tela-apagada.py acender`, capturar, `apagar` de novo.
 - Escurecer sem bloquear: `cel tela apagar` / `cel tela acender`. NUNCA `keyevent 26`/`223` nem `SurfaceControl` (regras do projeto).
 - Foto da tela: `cel sh "screencap -p /sdcard/Pictures/Screenshots/univo-$(date +%H%M%S).png"`.
 - Gravar a tela: `cel sh "screenrecord --time-limit 30 /sdcard/Movies/univo.mp4"` (até 180 s).
@@ -386,3 +387,126 @@ casa. A ficha fica na fila do A12 (`~/kit/telemetria/fila/`) e vai ao PC depois 
 - Não fazer: rodar o binário a partir do Termux direto (o Termux não lê /proc/stat nem os outros apps); pôr o vigia
   para "agir" (matar app, mudar bucket): o projeto mediu que piora (DECISOES 20/11).
 
+
+## Botões no painel rápido: Captura, Volume + e Volume − (pedido do Rafael, 25/11/2026) [testado no A12]
+- O quê: app próprio "Botões" (`apps/botoes`, 16 KB, pacote `br.kit.botoes`, sem internet) com 3 botões no painel
+  rápido (o mesmo onde liga o Wi-Fi), para poupar os botões físicos. Volume = volume de MÍDIA (vídeos e áudios), com a
+  barra na tela; Captura fecha o painel e tira o print (vai para DCIM/Screenshots).
+- Como: `python apps/botoes/construir.py --instalar` (compila sem Gradle, instala, liga o serviço de captura
+  ACRESCENTANDO à lista de acessibilidade e põe os 3 botões com `cmd statusbar add-tile`). Desfazer:
+  `python apps/botoes/construir.py --desfazer`.
+- Serviço de acessibilidade "Botões: captura de tela": só para a ação global de captura; não lê janelas e só recebe
+  eventos do próprio app. Lista de 25/11: KDE Connect + Botões.
+- Lições: (1) gravado logo depois do `install`, o Android tirava o serviço da lista: o script espera 3 s e confere;
+  (2) `cmd statusbar click-tile` com o painel FECHADO só enfileira o toque (o botão só liga com o painel aberto):
+  para testar pelo cabo, `cmd statusbar expand-settings` antes; (3) no silencioso o "volume sugerido" é a campainha
+  e não mexe: por isso os botões usam o de mídia; (4) o javac 21 só aceita o android.jar como bootclasspath com
+  `-source 8` e sem lambda (usar classe anônima).
+
+## Dois caminhos de adb para o mesmo A12 (26/11/2026)
+Com a DMZ (10.0.10.50:5555) e o Tailscale (100.x:5555) ligados, `adb devices` lista o A12 duas vezes e todo script
+sem `-s` falha ("ligue o cabo" no tela-apagada.py). Use `ANDROID_SERIAL=10.0.10.50:5555 python scripts\tela-apagada.py
+apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
+
+## Teclas de volume, brilho mínimo com imagem e lanterna (app Botões 2.5, 29/11/2026) [testado no A12]
+- **Como ativar:** já vem com o app `br.kit.botoes` (`python "C:\Android Embeeded\apps\botoes\construir.py" --instalar`); o
+  serviço de acessibilidade "Botões: painel e teclas de volume" precisa estar ligado (o instalador liga).
+- **Como usar:** volume para baixo 1 toque = brilho mínimo COM imagem (brilho 1 + "Reduzir brilho extra" 100% + tela sem
+  apagar); outro toque, dois toques na tela ou o botão "Brilho mínimo" do painel devolvem tudo. Volume para cima 1 toque =
+  lanterna acesa, 2 = piscando, 3 = apagada. Segurar = volume normal. Vibra 1x/2x para confirmar sem olhar.
+- **Com a câmera:** Open Camera aberto = volume para cima começa/para o vídeo; para baixo segue no brilho mínimo sem parar a
+  gravação. Lanterna enquanto filma: flash "Lanterna" no próprio Open Camera (com a câmera aberta, só o app dela manda na luz).
+  Tecla lateral 2x = Open Camera (Ajustes > Recursos avançados > Tecla Lateral > Abrir aplicativo). 1 toque no botão lateral
+  continua bloqueando: sem root não se muda.
+- **Brilho voltando ao meio:** era o EnforceDoze (troca o brilho automático em 0,1 s; o Android grava 155). A guarda do app
+  desfaz só esse salto. Prova: `adb shell dumpsys settings` > History (screen_brightness) junto de screen_brightness_mode.
+- **Telemetria:** `/sdcard/Android/media/br.kit.botoes/botoes.jsonl` (brilho_minimo, lanterna, brilho_desfeito; só números).
+- **Teste pelo PC:** tecla física não se simula pelo adb; testar pelo botão do painel (`cmd statusbar click-tile
+  br.kit.botoes/.TileBrilhoMinimo` com o painel aberto na página dele) e `adb exec-out screencap -p` (sai com imagem).
+- Gesto antigo de 3 toques (camada preta): desligado com `python scripts\tela-apagada.py gesto-no-app` (o Wi-Fi turbo segue).
+
+## Modo jogo (02/12/2026) [provado no A12 e no PC]
+- **Como ativar:** no Univo ("modo jogo", "vou jogar", "vou gravar jogando") ou `cel jogo ligar`; voltar: "terminei de jogar" /
+  `cel jogo desligar`; ver: `cel jogo status`. Só o PC: `cel pc pc-jogo-ligar` ou `python3 ~/Projetos/univo-unificado/bin/servidor.py jogo ligar`.
+- **O que faz:** celular: marca `~/.cache/modo-jogo`; o módulo root `univo-sistema` para o vigia a12m, não grava telemetria e
+  desliga o servidor do celular (em até 1 min). PC: timers de telemetria, antivírus e backups pausados; aval do servidor `ativo=0`.
+  Sem pedir: ARENA, RetroArch, Moonlight, Open Camera, PPSSPP ou DuckStation na frente pausam só a telemetria.
+- **Prova:** `pidof a12m` vazio; `su -c sh /data/adb/modules/univo-sistema/service.sh --estado`; `systemctl --user is-active telemetria-bancada.timer`.
+
+## Tela inicial (Lawnchair) e ícones pixel (02/12/2026)
+- Ordem alfabética e apps faltando: `python3 scripts/root/lawnchair-alfabetico.py --incluir-faltando --aplicar` (depois de
+  `python3 scripts/icones-univo.py exportar`). A 1ª linha da 1ª tela é do Resumo. Univo-Core = atalho fixado do Termux:Widget.
+- Ícones: `icones-univo.py exportar && gerar && pacote` e `adb install -r diagnostico/icones-Univo/icones-Univo.apk`; PC: `python3 scripts/icones-linux.py --aplicar`.
+
+## Servidor PC + celular e economia de dados (02/12/2026)
+- Servidor: timer `univo-servidor.timer` no PC grava o aval; o módulo do celular liga/desliga `cel servidor`. Falta a chave do
+  OmniRoute do celular (`omniroute-celular.ps1 -Ativar`, mão do Rafael). Receita completa: `~/Projetos/univo-unificado/docs/SERVIDOR.md`.
+- Economia de dados: `python3 scripts/root/economia-dados.py --aplicar` (rode depois de reinstalar qualquer app da lista).
+
+## Interface pixel por código, cores e botões (02/12/2026, precisa do root)
+- **Painel, barra, fonte e cores:** `python3 scripts/root/painel-pixel.py gerar` (redesenha, ~4 min) ou `montar` (só cores, fonte e tamanhos),
+  depois `instalar` e REINICIAR (PIN do Rafael). Módulo `a12-painel`: 4 sobreposições (`painel`, `inicio`, `ajustes`, `cores`) que o service.sh
+  liga 60 s após o boot e desliga se o SystemUI cair (`/data/adb/a12-painel.log`). Desfazer: `desligar` ou `remover`.
+- **Fonte 5x7:** `fonte_univo.py` (uv + fonttools + skia-pathops) em `diagnostico/painel-pixel/univo.ttf`; o módulo a12-retro a põe em
+  `SEC-*-Kor` e relógios. 26 px = 2 pixels por ponto.
+- **Nomes sob os ícones:** `python3 scripts/root/lawnchair-ajustes.py home_icon_size_factor=0.7 home_icon_label_size_factor=0.8`
+  (deitado o Lawnchair esconde o nome se a linha for baixa); `--restaurar` desfaz.
+- **Botões do painel e teclas de volume:** `python3 scripts/root/botoes-e-ajustes.py --aplicar` (4 grupos: dia a dia, PC, ferramentas,
+  desenvolvedor; confere que `development_settings_enabled` = 0); `--desfazer`.
+
+## Painel do OmniRoute e PC como tela do celular (02/12/2026)
+- **OmniRoute:** no PC, atalho "PC - OmniRoute (IAs)" (copia a senha para o Ctrl+V); no celular, `cel omniroute`.
+- **Ver o PC:** aFreeRDP em 100.64.0.1:3389 (espelha; `parise-linux/scripts/rdp-linux.sh --aplicar`). **Tela extra com som:** atalho
+  "Celular - Tela extra" / `parise-linux/scripts/tela-extra.sh ligar --som`, aFreeRDP na porta 3390. Antes o Rafael cria o usuário do
+  RDP em `kcmshell6 kcm_krdpserver`. [AINDA NÃO PROVADO no A12]
+
+## Bateria descendo rápido parado (03/12/2026)
+- Primeiro: `python scripts/saude.py`. Desde 03/12 ele acusa wake lock parcial preso há 1 h ou mais (quem pediu vem do WorkSource)
+  e processo do Termux gastando CPU sem parar.
+- Wake lock 'AudioMix' com WorkSource do Termux = pulseaudio ligado. Para desligar: `python3 ~/Projetos/parise-linux/scripts/som.py celular desligar`.
+  Desde 03/12 ele carrega `module-suspend-on-idle` e solta o wake lock ~5 s depois do último som.
+- Tela acesa com brilho 1 = modo brilho mínimo do app Botões, ligado pelo volume para baixo. Ele prende a tela por 24 h de propósito
+  e desliga com outro toque no volume ou puxando a barra de brilho.
+- CPU por processo de verdade: compare `/proc/PID/stat` (campos 14 e 15) em 30 s. O `top -n1` engana na primeira amostra.
+
+## Matriz de vias PC <-> celular (03/12/2026)
+- No Termux: `cel vias`. Diz por qual rede o celular está (Wi-Fi, dados móveis, hotspot, cabo, ancoragem USB) e testa cada serviço do PC
+  (ponte 20130, IAs 20128, RDP 3389/3390, Moonlight 47989, KDE Connect 1716, ARENA 55440) pela Tailscale, pelo cabo/DMZ (10.0.20.100)
+  e pelo USB (127.0.0.1 com adb reverse). Só abre e fecha a conexão, nada muda. Cada rodada grava uma linha em `~/.cache/cel-vias.log`.
+- Medido em 03/12 no Wi-Fi: pela Tailscale abre tudo; a 3390 só abre com `tela-extra.sh ligar`; o cabo/DMZ continua fechado (regra do FortiGate).
+- O USB em 127.0.0.1 não conta para 20128, 55440 e 1716, porque o próprio celular escuta nessas portas.
+
+## Controles de jogo: coleta e perfis (03/12/2026)
+- Coleta (PC): `controle-coleta listar` e `controle-coleta coletar N`, uma sessão guiada de 30 s (parado, movimento, botões).
+  Grava em `~/.local/share/univo-telemetria/controles/` e no tópico `tel-controles.md` dos Univo.
+- Controle por Bluetooth: pareie no A12 (o PC não tem Bluetooth). O coletor lê o celular pelo adb.
+- Perfis no PC: `controle-perfil mouse` (analógico direito = mouse, LB/RB = cliques), `controle-perfil padrao` (estilo PS2
+  em teclado) e `controle-perfil desligar`. Também ficam no menu "Controle - ...". As teclas ficam em `~/.config/controle-perfil/perfis.json`.
+
+## Play Integrity: app de banco/governo diz "dispositivo não seguro" (03/12/2026, precisa do root)
+- `python scripts/root/ocultar-root-integridade.py estado` mostra Zygisk, DenyList, PIF e se há impressão digital.
+- `... aplicar` (reversível): completa a DenyList dos alvos instalados, gera a impressão digital pelo autopif4.sh do módulo
+  (Pixel Beta; precisa de internet) e reinicia o GMS. `--impressao-nova` troca por uma nova (a Canary expira ~a cada 6 semanas).
+- NUNCA põe gms/vending na DenyList nem dá pm clear. `... limpar PKG --sim` é o único que apaga dados (login), e só nos pacotes dados.
+- `--desfazer` volta tudo. Depois de aplicar, reiniciar o A12 ajuda a Play Store a revalidar o selo "Dispositivo certificado".
+- Integridade FORTE (Santander teimoso): precisa de TrickyStore + keybox válida; não feito (keybox é item cinza, decisão do Rafael).
+
+## App da DenyList (banco/gov) travando na abertura por overlay do painel (03/12/2026)
+- Sintoma: Santander (e Mercado Livre) não passavam da abertura; no logcat, "Failed to open APK /product/overlay/UnivoCores/UnivoCores.apk: I/O error" em loop.
+- Causa: o overlay `br.embeeded.cores` mira o `android` (sistema todo), então TODO app tenta carregá-lo; os apps da DenyList do Magisk
+  não enxergam os arquivos do módulo (é o que a DenyList faz), e o erro de leitura em cada tela trava o app.
+- Correção: NÃO ligar o `br.embeeded.cores` (fica desligado no `modulo-painel/service.sh`). Os overlays que miram SystemUI, Configurações
+  e Lawnchair seguem (esses pacotes não estão na DenyList). `cmd overlay disable --user 0 br.embeeded.cores` já vale (persiste no reboot).
+- Lição: overlay com alvo `android` entregue por módulo Magisk quebra todo app da DenyList. Temas globais de cor e root-com-DenyList não combinam.
+
+## Gerente do cartão (a12-sd, 03/12/2026)
+- O que é: módulo Magisk que leva ao cartão fotos/vídeos (30 dias), filmes/música/gravações/imagens (7) e downloads (14),
+  conferindo md5 com o cache descartado; apps e dados de app ficam SEMPRE na interna. Só roda carregando, frio e de tela apagada.
+- Ver: `sh /data/adb/modules/a12-sd/sd-gerente.sh estado` (root) ou, no PC, `python3 scripts/root/sd-gerente.py estado`.
+- Ligar de verdade: só pelo PC (`sd-gerente.py ligar`), que confere cada arquivo contra o backup do PC (copia-a12.py).
+- O Univo NÃO liga, NÃO desliga e NÃO desfaz (root é do Claude local): se o Rafael pedir, mande para a caixa de recados.
+- Desfazer: `sd-gerente.py desfazer [--desde AAAA-MM-DD]`; regras próprias em `/data/adb/a12-sd/regras.conf` (pasta|pasta_no_cartao|dias).
+
+## Tocador único: VLC (03/12/2026)
+- Música e vídeo no VLC (org.videolan.vlc). Just Player e Fossify Music saem pelo lote FOSS-player (volta: `--restaurar`).
+- Biblioteca do VLC: Configurações > Pastas da biblioteca: marcar Music/Movies da interna E do cartão (o gerente leva para lá).

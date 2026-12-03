@@ -16,6 +16,17 @@ Uso: python scripts/persona.py conferir      (saída 0 = tudo igual à fonte; 1 
 """
 from __future__ import annotations
 
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
+
 import argparse
 import os
 import re
@@ -26,7 +37,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 KIT = RAIZ / "scripts" / "celular-kit"
 FONTE = KIT / "persona" / "UNIVO-PERSONA.md"
 FONTE_COMPACTA = KIT / "persona" / "UNIVO-PERSONA-COMPACTA.txt"
-SOUL_PADRAO = (Path(r"C:\Projetos\univo-windows\hermes\SOUL.md"), Path("/mnt/c/Projetos/univo-windows/hermes/SOUL.md"))
+SOUL_PADRAO = (Path(_CAMINHO_PC('Projetos', 'univo-windows', 'hermes', 'SOUL.md')), Path("/mnt/c/Projetos/univo-windows/hermes/SOUL.md"))
 
 INICIO = ("<!-- UNIVO-PERSONA:INICIO (fonte: scripts/celular-kit/persona/UNIVO-PERSONA.md da casa-mãe "
           "C:\\Android Embeeded; mude lá e rode: python scripts\\persona.py sincronizar) -->")

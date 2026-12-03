@@ -49,8 +49,23 @@ BASE, NO_CARTAO = escolhe_base()
 TOPICOS = BASE / "topicos"
 LIXEIRA = BASE / "lixeira"
 INDICE = BASE / "indice.db"
+def _pc_url(ip):
+    """29/11/2026: a ponte do PC pela via mais perto (cel pc-url: pelo adb sem internet, senao a Tailscale)."""
+    import shutil, subprocess
+    # 29/11/2026 (revisao): sem o `cel` (PC, testes) nem tenta: a chamada no import travava os testes e gastava 6 s a toa
+    if not shutil.which("cel"):
+        return f"http://{ip}:20130"
+    try:
+        u = subprocess.run(["cel", "pc-url"], capture_output=True, text=True, timeout=6).stdout.strip()
+        if u.startswith("http://"):
+            return u
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return f"http://{ip}:20130"
+
+
 PC_IP = os.environ.get("IA_PC_IP", "100.64.0.1")
-PONTE = os.environ.get("PONTE_URL", f"http://{PC_IP}:20130")
+PONTE = os.environ.get("PONTE_URL") or _pc_url(PC_IP)
 MAX_FATO = 2000
 MAX_APRENDIDO = int(os.environ.get("MEMORIA_MAX_APRENDIDO", "300"))  # fatos aprendidos por topico
 MAX_TOPICO_PC = 400_000

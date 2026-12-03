@@ -35,7 +35,6 @@ EXATOS = {
     "device_config get device_idle idle_after_inactive_to": "600000",
     "cmd appops get com.android.vending RUN_IN_BACKGROUND": "RUN_IN_BACKGROUND: ignore",
     "cmd appops get com.microsoft.teams RUN_IN_BACKGROUND": "RUN_IN_BACKGROUND: ignore",
-    "cmd appops get org.videolan.vlc MANAGE_EXTERNAL_STORAGE": "MANAGE_EXTERNAL_STORAGE: allow",
     "cmd appops get com.junkfood.seal MANAGE_EXTERNAL_STORAGE": "MANAGE_EXTERNAL_STORAGE: allow",
     "grep -E 'MemAvailable|SwapFree' /proc/meminfo": "MemAvailable: 1000000 kB\nSwapFree: 3000000 kB",
     "ime list -s": "helium314.keyboard/.latin.LatinIME",
@@ -58,10 +57,7 @@ EXATOS = {
     "settings get global development_settings_enabled": "1",
     "settings get global verifier_verify_adb_installs": "1",
     "dumpsys alarm | grep -c org.fossify.clock": "0",
-    "cmd role get-role-holders android.app.role.SMS": "",
-    "cmd role get-role-holders android.app.role.BROWSER": "",
-    "cmd role get-role-holders android.app.role.HOME": "",
-    "cmd role get-role-holders android.app.role.DIALER": "",
+    "dumpsys role": "",  # 02/12/2026: o A12 nao tem "cmd role get-role-holders"
 }
 
 
@@ -105,7 +101,7 @@ def test_papeis_mostra_o_esperado_quando_o_dono_atual_esta_errado_nao_so_quando_
     mod = importa_script("auditoria.py", copiar_lotes_json=True)
     shutil.copy(SCRIPTS / "lote-pacotes.py", mod.RAIZ / "scripts" / "lote-pacotes.py")
     exatos_com_dialer_errado = dict(EXATOS, **{
-        "cmd role get-role-holders android.app.role.DIALER": "com.samsung.android.dialer",
+        "dumpsys role": "      name=android.app.role.DIALER\n        holders=com.samsung.android.dialer\n",
     })
 
     def fake_run(cmd, **kw):

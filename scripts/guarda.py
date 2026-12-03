@@ -9,6 +9,17 @@ Nunca apaga: o que acusa vai para a quarentena e `devolver` desfaz.
   guarda.py status | vigiar | varrer ARQ | varredura [PASTA] [--tudo] | quarentena | devolver ID | provar | rede [--aceitar] | atualizar
 Regras e medidas: memoria/ANTIVIRUS.md.
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import argparse
 import hashlib
 import json
@@ -56,6 +67,8 @@ class Ambiente:
         self.perfil = Path(perfil or os.environ.get("USERPROFILE") or Path.home())
         self.clam = self.local / "Programs" / "ClamAV"
         self.base = self.local / "Guarda"
+        if os.name != "nt":  # Linux (30/11/2026): assinaturas na pasta do Guarda; programas do ClamAV do Homebrew
+            self.clam = self.base / "clamav"
         self.quarentena = self.base / "quarentena"
         self.registro = self.base / "guarda.log"
         self.estado = self.base / "estado.json"
@@ -64,14 +77,34 @@ class Ambiente:
         self.conf = self.base / "clamd.conf"
         self.ultimo_uso = self.base / "ultimo-uso"
 
+    def programa(self, nome):
+        """clamd/freshclam: no Windows dentro da pasta do ClamAV (.exe); no Linux o do Homebrew (ou o do PATH)."""
+        if os.name == "nt":
+            return self.clam / (nome + ".exe")
+        import shutil
+        for pasta in ("/home/linuxbrew/.linuxbrew/opt/clamav/sbin", "/home/linuxbrew/.linuxbrew/opt/clamav/bin"):
+            if Path(pasta, nome).is_file():
+                return Path(pasta, nome)
+        return Path(shutil.which(nome) or nome)
+
     def vigiadas(self):
         """So o que chega de fora: navegador, KDE Connect, entregas das IAs. Jogos, gravacoes do OBS, backups e o projeto ficam de fora de proposito."""
+        if os.name != "nt":  # Linux (30/11/2026): as mesmas origens; a "Inicializar" do Windows vira o autostart do KDE
+            return [
+                self.perfil / "Downloads",
+                self.perfil / "Área de trabalho",
+                self.perfil / "Desktop",
+                Path(_CAMINHO_PC('Projetos', 'qwen-celular', 'saida')),
+                Path(_CAMINHO_PC('Projetos', 'qwen-celular', 'entrada')),
+                Path(_CAMINHO_PC('Projetos', 'hermes-trabalho', 'android-embeeded', 'saida')),
+                self.perfil / ".config" / "autostart",
+            ]
         return [
             self.perfil / "Downloads",
             self.perfil / "Desktop",
-            Path(r"C:\Projetos\qwen-celular\saida"),
-            Path(r"C:\Projetos\qwen-celular\entrada"),
-            Path(r"C:\Projetos\hermes-trabalho\android-embeeded\saida"),
+            Path(_CAMINHO_PC('Projetos', 'qwen-celular', 'saida')),
+            Path(_CAMINHO_PC('Projetos', 'qwen-celular', 'entrada')),
+            Path(_CAMINHO_PC('Projetos', 'hermes-trabalho', 'android-embeeded', 'saida')),
             self.perfil / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup",  # onde praga costuma se instalar
         ]
 
@@ -95,7 +128,13 @@ def interpreta(resposta):
 
 
 def memoria_livre_mb():
-    if os.name != "nt":
+    if os.name != "nt":  # Linux (30/11/2026): MemAvailable do /proc/meminfo
+        try:
+            for linha in Path("/proc/meminfo").read_text().splitlines():
+                if linha.startswith("MemAvailable:"):
+                    return int(linha.split()[1]) // 1024
+        except (OSError, ValueError, IndexError):
+            pass
         return 1 << 20
     import ctypes
 
@@ -153,7 +192,7 @@ class Motor:
         self.garante_assinatura_teste()
         abaixo_do_normal, sem_janela = 0x00004000, 0x08000000
         flags = abaixo_do_normal | sem_janela if os.name == "nt" else 0
-        subprocess.Popen([str(self.amb.clam / "clamd.exe"), "-c", str(self.amb.conf)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.Popen([str(self.amb.programa("clamd")), "-c", str(self.amb.conf)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=flags)
 
     def garante(self, espera=ESPERA_MOTOR_S, dorme=time.sleep, relogio=time.monotonic):
@@ -226,6 +265,17 @@ ACOES_DE_ARQUIVO_NOVO = {1, 3, 5}  # criado, alterado, novo nome
 
 def vigia_pasta(pasta, aviso, sobrecarga):
     """Bloqueia sem gastar CPU. Pasta que ainda nao existe: tenta de novo em 60 s."""
+    if os.name != "nt":  # Linux (30/11/2026): olha a pasta a cada 10 s (so mtime/ctime; poucos arquivos, quase 0% de CPU)
+        desde = time.time()
+        while True:
+            if not pasta.is_dir():
+                time.sleep(60)
+                continue
+            agora = time.time()
+            for c in arquivos_recentes([pasta], desde - 2):
+                aviso(Path(c))
+            desde = agora
+            time.sleep(10)
     import ctypes
     from ctypes import wintypes
 
@@ -392,7 +442,16 @@ def devolve(amb, ident):
 def avisa(amb, titulo, texto, roda=subprocess.Popen):
     """Balao no PC e recado ao celular pelo KDE Connect, que ja esta pareado. Falha de aviso nunca derruba a vigia."""
     registra(amb, "aviso", titulo=titulo, texto=texto)
-    if os.name != "nt":
+    if os.name != "nt":  # Linux (30/11/2026): balao do KDE (notify-send) e recado ao celular pelo kdeconnect-cli
+        limpo = lambda s: re.sub(r"[^\w .,:()\-]", "_", s)[:180]
+        try:
+            roda(["notify-send", "-u", "critical", "-a", "Guarda", limpo(titulo), limpo(texto)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+        import shutil
+        cli = shutil.which("kdeconnect-cli")
+        if cli:
+            threading.Thread(target=_recado_kde, args=(Path(cli), f"{limpo(titulo)}: {limpo(texto)}"), daemon=True).start()
         return
     sem_janela = 0x08000000
     limpo = lambda s: re.sub(r"[^\w .,:()\-]", "_", s)[:180]
@@ -408,7 +467,7 @@ def avisa(amb, titulo, texto, roda=subprocess.Popen):
 
 
 def _recado_kde(cli, texto):
-    sem_janela = 0x08000000
+    sem_janela = 0x08000000 if os.name == "nt" else 0
     try:
         ids = subprocess.run([str(cli), "-a", "--id-only"], capture_output=True, text=True, timeout=20, creationflags=sem_janela).stdout.split()
         for i in ids:
@@ -474,10 +533,17 @@ def trata_fila(amb, motor, fila, agora=None, avisar=avisa):
         fila.conclui(caminho)
 
 
+def _fora_da_vigia():
+    """Os projetos nunca sao vigiados (regra de sempre). No Linux eles moram DENTRO da Area de trabalho (30/11/2026)."""
+    return {os.path.realpath(_CAMINHO_PC('Projetos'))}
+
+
 def arquivos_recentes(pastas, desde):
     """O que chegou com a vigia parada. Sem seguir atalho de pasta."""
+    fora = _fora_da_vigia()
     for pasta in pastas:
         for raiz, dirs, nomes in os.walk(pasta, followlinks=False):
+            dirs[:] = [d for d in dirs if os.path.realpath(os.path.join(raiz, d)) not in fora]
             for n in nomes:
                 c = os.path.join(raiz, n)
                 try:
@@ -504,6 +570,22 @@ def analisa_portas(netstat, processos):
 
 
 def portas_agora(roda=subprocess.run):
+    if os.name != "nt":  # Linux (30/11/2026): o ss vira o mesmo texto do netstat -ano, para o analisa_portas de sempre
+        saida = roda(["ss", "-ltnpH"], capture_output=True, text=True, timeout=30).stdout
+        linhas, processos = [], {"0": "desconhecido"}
+        for l in saida.splitlines():
+            p = l.split()
+            if len(p) < 4:
+                continue
+            local = re.sub(r"%[^:\]]+", "", p[3])  # 127.0.0.53%lo:53 -> 127.0.0.53:53
+            if local.startswith(("127.", "[::1]", "[::ffff:127.")):
+                continue
+            m = re.search(r'\(\("([^"]+)",pid=(\d+)', l)
+            pid = m.group(2) if m else "0"
+            if m:
+                processos[pid] = m.group(1)
+            linhas.append(f"TCP {local} 0.0.0.0:0 LISTENING {pid}")
+        return analisa_portas("\n".join(linhas), processos)
     sem_janela = {"creationflags": 0x08000000} if os.name == "nt" else {}
     net = roda(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=30, **sem_janela).stdout
     net6 = roda(["netstat", "-ano", "-p", "TCPv6"], capture_output=True, text=True, timeout=30, **sem_janela).stdout
@@ -681,7 +763,11 @@ def vigiar(amb, motor=None):
 def atualiza(amb, roda=subprocess.run):
     sem_janela = {"creationflags": 0x08000000} if os.name == "nt" else {}
     try:
-        r = roda([str(amb.clam / "freshclam.exe"), f"--config-file={amb.clam / 'freshclam.conf'}"], capture_output=True, text=True, timeout=900, **sem_janela)
+        conf = amb.clam / "freshclam.conf"
+        if os.name != "nt":  # Linux: o freshclam.conf proprio do Guarda (o do Homebrew aponta para outra pasta)
+            (amb.clam / "database").mkdir(parents=True, exist_ok=True)
+            conf.write_text(f"DatabaseDirectory {amb.clam / 'database'}\nDatabaseMirror database.clamav.net\nUpdateLogFile {amb.base / 'freshclam.log'}\n", encoding="ascii")
+        r = roda([str(amb.programa("freshclam")), f"--config-file={conf}"], capture_output=True, text=True, timeout=900, **sem_janela)
         registra(amb, "assinaturas", codigo=r.returncode)
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError) as e:
@@ -812,9 +898,12 @@ def cmd_rede(amb, aceitar=False):
             falhas += 1
             print(f"AVISO: {nome} ({porta}) esta aberto para fora")
     try:
-        ruins = rdp_exposto(regras_rdp())
-        print(f"RDP em rede publica: {'so pela tailnet' if not ruins else 'ABERTO a ' + ', '.join(ruins)}")
-        falhas += bool(ruins)
+        if os.name != "nt":  # Linux: nao ha servidor RDP ligado (o firewalld e conferido pelo verificar.sh do parise-linux)
+            print("RDP: nao se aplica no Linux")
+        else:
+            ruins = rdp_exposto(regras_rdp())
+            print(f"RDP em rede publica: {'so pela tailnet' if not ruins else 'ABERTO a ' + ', '.join(ruins)}")
+            falhas += bool(ruins)
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"RDP: nao deu para conferir ({str(e)[:80]})")
         falhas += 1

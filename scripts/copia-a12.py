@@ -132,6 +132,14 @@ def sh(cmd, timeout=600):
     return adb("shell", cmd, timeout=timeout)[1].replace("\r\n", "\n")
 
 
+
+def donos_papel(papel, sh_=None):
+    """Donos de um papel (android.app.role.X). O Android 12 deste A12 NAO tem "cmd role get-role-holders" (02/12/2026:
+    "Unknown command"): le o "dumpsys role" (holders=a;b)."""
+    texto = (sh_ or sh)("dumpsys role")
+    m = re.search(r"name=" + re.escape(papel) + r"\s*\n\s*holders=([^\n]*)", texto)
+    return sorted(x.strip() for x in m.group(1).split(";") if x.strip()) if m else []
+
 def conferir_aparelho():
     modelo = sh("getprop ro.product.model").strip()
     if modelo != MODELO:
@@ -233,7 +241,7 @@ def fotografia():
         "pacotes": {"ativos": lista_pacotes("-e"), "desativados": lista_pacotes("-d"), "no_sistema": lista_pacotes("-u"), "terceiros": terceiros},
         "instaladores": instaladores,
         "permissoes": permissoes,
-        "papeis": {r: sorted(x.strip() for x in sh(f"cmd role get-role-holders {r}").split(";") if x.strip()) for r in PAPEIS},
+        "papeis": {r: donos_papel(r) for r in PAPEIS},
         "teclado": sh("settings get secure default_input_method").strip(),
         "isentos_bateria": sorted(set(re.findall(r"^user,([\w.]+),", sh("dumpsys deviceidle whitelist"), re.M))),
         "ajustes": {t: filtra_ajustes(sh(f"settings list {t}")) for t in ("global", "secure", "system")},
@@ -495,15 +503,15 @@ def script(*a):
     return subprocess.run([sys.executable, "-B", str(RAIZ / "scripts" / a[0]), *a[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
 
 
-def arquivos_a_devolver(dest):
+def arquivos_a_devolver(dest, zerado=False):
     guardado = le_json(dest / "arquivos.json", {})
     atual = le_manifesto_celular()
-    if guardado:
+    if guardado and not zerado:  # aparelho recem-apagado lista quase nada, e isso e o esperado
         confere_listagem(atual, guardado)
     return guardado, sorted(r for r, x in guardado.items() if atual.get(r) != x["md5"])
 
 
-def restaurar(dest, aplicar, so):
+def restaurar(dest, aplicar, so, zerado=False):
     conferir_aparelho()
     estado = le_json(dest / "estado.json", None)
     if not estado:
@@ -512,7 +520,7 @@ def restaurar(dest, aplicar, so):
     print(f"Copia de {feito.get('copia_em', '?')}, firmware {feito.get('firmware', '?')}; aparelho agora: {sh('getprop ro.build.PDA').strip()}")
     lotes = json.loads((RAIZ / "scripts" / "lotes-bloatware.json").read_text(encoding="utf-8"))
     pl = plano(estado, fotografia(), lotes, carrega_protegidos())
-    guardado, devolver = arquivos_a_devolver(dest)
+    guardado, devolver = arquivos_a_devolver(dest, zerado)
     total = resumo_plano(pl, len(devolver))
     if not aplicar:
         print(("Nada a fazer: o celular confere com a copia." if not total else f"{total} diferenca(s). Nada foi alterado.") + (" Para aplicar: restaurar --aplicar" if total else ""))
@@ -574,7 +582,7 @@ def restaurar(dest, aplicar, so):
             cod, _, erro = adb("push", local if len(local) < 240 else caminho_longo(local), f"{ORIGEM}/{r}")
             if cod:
                 erros.append(f"arquivo {r}: {erro[:80]}")
-        _, restam = arquivos_a_devolver(dest)
+        _, restam = arquivos_a_devolver(dest, zerado)
         print(f"  arquivos: {len(devolver)} enviados, {len(restam)} sem conferir (md5)")
         if restam:
             erros.append(f"{len(restam)} arquivos sem conferir")
@@ -591,6 +599,7 @@ def main():
     ap.add_argument("comando", choices=("copiar", "conferir", "restaurar"))
     ap.add_argument("--aplicar", action="store_true")
     ap.add_argument("--dados-apps", action="store_true")
+    ap.add_argument("--aparelho-zerado", action="store_true", help="so no restaurar: o celular foi apagado, entao a lista curta de arquivos e esperada")
     ap.add_argument("--so", default=",".join(ETAPAS))
     ap.add_argument("--destino", type=pathlib.Path, default=DESTINO)
     a = ap.parse_args()
@@ -600,7 +609,7 @@ def main():
     liga_celular()   # cabo, Wi-Fi ou dados moveis; troca sozinha no meio
     if a.comando == "copiar":
         return copiar(a.destino, a.aplicar, a.dados_apps)
-    return restaurar(a.destino, a.comando == "restaurar" and a.aplicar, so)
+    return restaurar(a.destino, a.comando == "restaurar" and a.aplicar, so, a.comando == "restaurar" and a.aparelho_zerado)
 
 
 if __name__ == "__main__":

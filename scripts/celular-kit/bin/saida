@@ -5,7 +5,19 @@
 # Hotspot (06/11): por padrao a saida pelo PC CONTINUA com o hotspot ligado (internet sem filtro no celular, ate no Wi-Fi da
 # escola; quem esta no hotspot sai pelos dados moveis, o Android nao manda o hotspot pela VPN). "saida hotspot pausar" volta
 # ao jeito de 05/11 (pausa enquanto o hotspot existir: um app do celular consegue INICIAR conexao com os aparelhos do hotspot).
+# Wi-Fi da escola (25/11): no Wi-Fi da SEDUC (endereco 172.30.x.x) a saida PAUSA sozinha: passar pelo PC furaria o filtro da
+# SEDUC (regra do Rafael). 02/12/2026: o Rafael escolheu, por escrito e assumindo o risco no login dele, MANTER a saida no
+# Wi-Fi da escola para o PROPRIO celular ("saida escola manter"; padrao segue "pausar"). Hotspot de aluno: nao. Nos dados moveis e em outro Wi-Fi ela segue dinamica: PC ligado passa por ele, desligado sai direto.
+# USB tethering ligado tambem PAUSA: o PC usando a internet do celular faria um circulo celular -> PC -> celular.
+# Em casa (29/11): por padrao a saida pelo PC CONTINUA (pedido do Rafael: VPN e criptografia sempre, tambem em casa).
+# "saida casa pausar" pausa no cabo Ethernet (DMZ ou nao) e no Wi-Fi de casa (SAIDA_CASA_REDES, padrao 10.0.10./10.0.20.).
+# Outra VPN ligada (a da Sala do Futuro, OpenVPN; o Android so deixa UMA por vez): o guarda NAO manda nada para a Tailscale,
+# para nao tomar a vaga do app; o app Botoes devolve a vaga a Tailscale 3 min depois de sair da Sala do Futuro.
+# Autocura (25/11): "saida ligar" agenda no Android (termux-job-scheduler) um "saida guarda" a cada 15 min, que reergue o guarda
+# se o Android fechar o Termux (23/11 o guarda morreu assim e a saida ficou pedida sem ninguem vigiando).
 #   saida hotspot manter|pausar|status       o que fazer com a saida enquanto o hotspot estiver ligado (padrao: manter)
+#   saida casa manter|pausar|status          o que fazer com a saida em casa, no cabo ou no Wi-Fi de casa (padrao: manter)
+#   saida escola manter|pausar|status        no Wi-Fi da escola: pausar (padrao, o filtro da SEDUC vale) ou manter (so o seu celular)
 #   saida ligar [--sem-lan] [--vigilia]       confere o PC e a internet, liga a saida e deixa o guarda vigiando
 #   saida desligar                            desliga a saida e para o guarda
 #   saida status                              o que esta ligado, o guarda, o PC e a internet
@@ -18,6 +30,53 @@
 # (nome do PC na Tailscale), SAIDA_INTERVALO, SAIDA_FALHAS, SAIDA_OKS, SAIDA_ESPERA, SAIDA_PAUSA, SAIDA_TEMPO, SAIDA_ESPERA_MAX,
 # SAIDA_CONFERE (endereco que devolve 204), SAIDA_RUN (pasta de estado).
 
+# --- telemetria de uso (01/12/2026): 1 linha JSON por uso no spool do univo-telemetria; o PC le pelo adb e nunca apaga.
+# So entra o nome do script, o subcomando FIXO da lista abaixo (nunca argumento: fora da lista vira "outro"), a duracao
+# em ms e se deu certo. Rodizio aqui mesmo: arquivo do dia AAAAMMDD.jsonl, apaga os com mais de 7 dias e segura o total
+# abaixo de 20 MB (5 MB por dia). Nunca atrapalha o comando: pasta sem permissao ou disco cheio = nada gravado, sem aviso.
+# Outra pasta: UNIVO_TEL_SPOOL=/caminho; desligar: UNIVO_TEL_SPOOL=off. Outro trap EXIT no script chama _tel_fim no fim.
+_TEL_SCRIPT=saida
+_TEL_SUBS=' ligar desligar status guarda vigilia log hotspot casa escola laco ciclo ajuda -h --help '
+_tel_t0=${EPOCHREALTIME//[!0-9]/}
+case "${1:-}" in
+  '') _TEL_SUB=nenhum ;;
+  *[!a-z0-9-]*) _TEL_SUB=outro ;;
+  *) case "$_TEL_SUBS" in *" ${1:-} "*) _TEL_SUB=$1 ;; *) _TEL_SUB=outro ;; esac ;;
+esac
+_tel_fim() {
+  local s=${1:-$?} d=${UNIVO_TEL_SPOOL:-/sdcard/Android/media/com.termux/univo-tel/spool}
+  local t1=${EPOCHREALTIME//[!0-9]/} ok=false dia lim arq f n tam total=0
+  [ "$d" = off ] && return 0
+  [ -n "$_tel_t0" ] && [ -n "$t1" ] || return 0
+  [ "$s" = 0 ] && ok=true
+  {
+    printf -v dia '%(%Y%m%d)T' -1
+    arq="$d/$dia.jsonl"
+    if [ ! -e "$arq" ]; then
+      # primeiro uso do dia: rodizio (o glob vem em ordem, do dia mais velho ao mais novo)
+      [ -d "$d" ] || mkdir -p "$d" || return 0
+      printf -v lim '%(%Y%m%d)T' $((EPOCHSECONDS - 7 * 86400))
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ -e "$f" ] || continue
+        n=${f##*/}; n=${n%.jsonl}
+        if [[ $n < $lim ]]; then rm -f "$f"; continue; fi
+        tam=$(stat -c %s "$f" || echo 0); total=$((total + ${tam:-0}))
+      done
+      for f in "$d"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].jsonl; do
+        [ "$total" -lt 20000000 ] && break
+        tam=$(stat -c %s "$f" || echo 0); rm -f "$f" && total=$((total - ${tam:-0}))
+      done
+    else
+      tam=$(stat -c %s "$arq" || echo 0)
+      [ "${tam:-0}" -lt 5000000 ] || return 0
+    fi
+    printf '{"ts":%s,"tipo":"evento","dispositivo":"a12","nome":"script_uso","detalhe":{"script":"%s","sub":"%s","ms":%s,"ok":%s}}\n' \
+      "$EPOCHSECONDS" "$_TEL_SCRIPT" "$_TEL_SUB" $(((t1 - _tel_t0) / 1000)) "$ok" >> "$arq"
+  } 2>/dev/null
+  return 0
+}
+trap '_tel_fim' EXIT
+# --- fim da telemetria de uso
 PC_IP="${SAIDA_PC_IP:-100.64.0.1}"
 PORTA="${SAIDA_PORTA:-20130}"
 NO="${SAIDA_NO:-rafaparise}"
@@ -94,6 +153,125 @@ while p:
 sys.exit(0 if achou else 1)
 PY
 }
+# Rede da escola = o wlan (ou o cabo eth, 29/11) tem IPv4 que comeca por um dos prefixos de SAIDA_ESCOLA_REDES (padrao 172.30., rede SEDUC-ALUNOS e
+# PROFESSORES, gateway 172.30.0.1). Mesmo getifaddrs do hotspot: nada de Termux:API nem permissao de localizacao.
+rede_escola() {
+  SAIDA_ESCOLA_REDES="${SAIDA_ESCOLA_REDES:-172.30.}" python3 - escola <<'PY' 2>/dev/null
+import ctypes, os, socket, sys
+class SA(ctypes.Structure):
+    _fields_ = [("fam", ctypes.c_ushort), ("dados", ctypes.c_ubyte * 14)]
+class IFA(ctypes.Structure):
+    pass
+IFA._fields_ = [("prox", ctypes.POINTER(IFA)), ("nome", ctypes.c_char_p), ("flags", ctypes.c_uint), ("end", ctypes.POINTER(SA)),
+                ("masc", ctypes.c_void_p), ("bc", ctypes.c_void_p), ("extra", ctypes.c_void_p)]
+prefixos = [p.strip() for p in os.environ.get("SAIDA_ESCOLA_REDES", "").split(",") if p.strip()]
+libc = ctypes.CDLL(None)
+p = ctypes.POINTER(IFA)()
+if not prefixos or libc.getifaddrs(ctypes.byref(p)) != 0:
+    sys.exit(1)
+achou = False
+while p:
+    a = p.contents
+    nome = (a.nome or b"").decode()
+    if a.end and a.end.contents.fam == socket.AF_INET and nome.startswith(("wlan", "eth")):
+        ip = ".".join(str(b) for b in a.end.contents.dados[2:6])
+        if any(ip.startswith(x) for x in prefixos):
+            achou = True
+    p = a.prox
+sys.exit(0 if achou else 1)
+PY
+}
+# Em casa = interface eth com IPv4 (cabo Ethernet, DMZ ou nao) ou wlan com IPv4 num dos prefixos de SAIDA_CASA_REDES.
+rede_casa() {
+  SAIDA_CASA_REDES="${SAIDA_CASA_REDES:-10.0.10.,10.0.20.}" python3 - casa <<'PY' 2>/dev/null
+import ctypes, os, socket, sys
+class SA(ctypes.Structure):
+    _fields_ = [("fam", ctypes.c_ushort), ("dados", ctypes.c_ubyte * 14)]
+class IFA(ctypes.Structure):
+    pass
+IFA._fields_ = [("prox", ctypes.POINTER(IFA)), ("nome", ctypes.c_char_p), ("flags", ctypes.c_uint), ("end", ctypes.POINTER(SA)),
+                ("masc", ctypes.c_void_p), ("bc", ctypes.c_void_p), ("extra", ctypes.c_void_p)]
+prefixos = [p.strip() for p in os.environ.get("SAIDA_CASA_REDES", "").split(",") if p.strip()]
+libc = ctypes.CDLL(None)
+p = ctypes.POINTER(IFA)()
+if libc.getifaddrs(ctypes.byref(p)) != 0:
+    sys.exit(1)
+achou = False
+while p:
+    a = p.contents
+    nome = (a.nome or b"").decode()
+    if a.end and a.end.contents.fam == socket.AF_INET:
+        ip = ".".join(str(b) for b in a.end.contents.dados[2:6])
+        if nome.startswith("eth") or (nome.startswith("wlan") and any(ip.startswith(x) for x in prefixos)):
+            achou = True
+    p = a.prox
+sys.exit(0 if achou else 1)
+PY
+}
+# Outra VPN = interface tun/ppp com IPv4 FORA da faixa da Tailscale (100.64.0.0/10): a VPN de outro app esta com a vaga.
+outra_vpn() {
+  python3 - outravpn <<'PY' 2>/dev/null
+import ctypes, socket, sys
+class SA(ctypes.Structure):
+    _fields_ = [("fam", ctypes.c_ushort), ("dados", ctypes.c_ubyte * 14)]
+class IFA(ctypes.Structure):
+    pass
+IFA._fields_ = [("prox", ctypes.POINTER(IFA)), ("nome", ctypes.c_char_p), ("flags", ctypes.c_uint), ("end", ctypes.POINTER(SA)),
+                ("masc", ctypes.c_void_p), ("bc", ctypes.c_void_p), ("extra", ctypes.c_void_p)]
+libc = ctypes.CDLL(None)
+p = ctypes.POINTER(IFA)()
+if libc.getifaddrs(ctypes.byref(p)) != 0:
+    sys.exit(1)
+achou = False
+while p:
+    a = p.contents
+    nome = (a.nome or b"").decode()
+    if a.end and a.end.contents.fam == socket.AF_INET and nome.startswith(("tun", "ppp")):
+        b = a.end.contents.dados[2:6]
+        if not (b[0] == 100 and 64 <= b[1] <= 127):
+            achou = True
+    p = a.prox
+sys.exit(0 if achou else 1)
+PY
+}
+# USB tethering ligado = interface rndis/ncm/usb com IPv4 (mesmo getifaddrs)
+usb_ancorado() {
+  python3 - usb <<'PY' 2>/dev/null
+import ctypes, socket, sys
+class SA(ctypes.Structure):
+    _fields_ = [("fam", ctypes.c_ushort), ("dados", ctypes.c_ubyte * 14)]
+class IFA(ctypes.Structure):
+    pass
+IFA._fields_ = [("prox", ctypes.POINTER(IFA)), ("nome", ctypes.c_char_p), ("flags", ctypes.c_uint), ("end", ctypes.POINTER(SA)),
+                ("masc", ctypes.c_void_p), ("bc", ctypes.c_void_p), ("extra", ctypes.c_void_p)]
+libc = ctypes.CDLL(None)
+p = ctypes.POINTER(IFA)()
+if libc.getifaddrs(ctypes.byref(p)) != 0:
+    sys.exit(1)
+achou = False
+while p:
+    a = p.contents
+    nome = (a.nome or b"").decode()
+    if a.end and a.end.contents.fam == socket.AF_INET and nome.startswith(("rndis", "ncm", "usb")):
+        achou = True
+    p = a.prox
+sys.exit(0 if achou else 1)
+PY
+}
+# autocura: o Android roda "saida guarda" a cada 15 min, mesmo com o Termux fechado (sem termux-job-scheduler, nao faz nada)
+AUTOCURA_ID=47301
+autocura_liga() {
+  command -v termux-job-scheduler >/dev/null 2>&1 || return 0
+  printf '#!/data/data/com.termux/files/usr/bin/bash\n[ -f "%s/desejada" ] && bash "%s" guarda >/dev/null 2>&1\nexit 0\n' "$RUN" "$SELF" > "$RUN/autocura.sh"
+  chmod 700 "$RUN/autocura.sh"
+  termux-job-scheduler --job-id "$AUTOCURA_ID" --script "$RUN/autocura.sh" --period-ms 900000 --persisted true >/dev/null 2>&1 \
+    || log "autocura: o Android nao aceitou o agendamento (termux-job-scheduler)"
+  return 0
+}
+autocura_desliga() {
+  command -v termux-job-scheduler >/dev/null 2>&1 && termux-job-scheduler --cancel --job-id "$AUTOCURA_ID" >/dev/null 2>&1
+  rm -f "$RUN/autocura.sh"; return 0
+}
 prende_vigilia() { command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock >/dev/null 2>&1; return 0; }
 solta_vigilia() { command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock >/dev/null 2>&1; return 0; }
 
@@ -132,6 +310,54 @@ ciclo() {
   local lan agora n o e prox
   lan=$(cat "$RUN/desejada" 2>/dev/null); [ "$lan" = false ] || lan=true
   agora=$(date +%s)
+  if outra_vpn; then
+    # outra VPN com a vaga (Sala do Futuro): nada vai para a Tailscale; volta sozinho quando a outra VPN sair
+    if [ ! -f "$RUN/outravpn" ]; then : > "$RUN/outravpn"; log "outra VPN ligada (ex.: Sala do Futuro): guarda em espera, sem mexer na Tailscale"; fi
+    return 0
+  fi
+  if [ -f "$RUN/outravpn" ]; then
+    # nada foi mandado a Tailscale enquanto a outra VPN tinha a vaga: a saida segue como estava (o caminho "em uso"
+    # desliga sozinho se a internet nao passar)
+    rm -f "$RUN/outravpn"; echo 0 > "$RUN/falhas"
+    log "a outra VPN saiu: o guarda volta ao normal"
+  fi
+  if [ -f "$RUN/casa-pausar" ] && rede_casa; then
+    # em casa (cabo/DMZ ou Wi-Fi de casa): saida pausada; a internet sai direto pela rede de casa, a mesma do PC
+    if [ ! -f "$RUN/casa" ] && manda_saida "" "$lan"; then
+      : > "$RUN/casa"
+      log "em casa (cabo ou Wi-Fi de casa): saida pelo PC PAUSADA (mesma rede do PC; direto e mais rapido)"
+    fi
+    return 0
+  fi
+  if [ -f "$RUN/casa" ]; then
+    rm -f "$RUN/casa" "$RUN/proxima" "$RUN/espera"; echo "$agora" > "$RUN/suspensa"; echo 0 > "$RUN/oks"
+    log "fora de casa: a saida pelo PC volta quando o PC responder"
+  fi
+  if [ ! -f "$RUN/escola-manter" ] && rede_escola; then
+    # Wi-Fi da escola: saida pausada (o filtro da SEDUC vale); a internet sai pela rede da escola
+    if [ ! -f "$RUN/escola" ] && manda_saida "" "$lan"; then
+      : > "$RUN/escola"
+      log "Wi-Fi da escola: saida pelo PC PAUSADA (o filtro da SEDUC vale; a internet sai pela rede da escola)"
+    fi
+    return 0
+  fi
+  if [ -f "$RUN/escola" ]; then
+    # saiu do Wi-Fi da escola: volta pelo caminho normal de religar (confere o PC e a internet antes)
+    rm -f "$RUN/escola" "$RUN/proxima" "$RUN/espera"; echo "$agora" > "$RUN/suspensa"; echo 0 > "$RUN/oks"
+    log "fora do Wi-Fi da escola: a saida pelo PC volta quando o PC responder"
+  fi
+  if usb_ancorado; then
+    # USB tethering: o PC (ou outro aparelho) usa a internet do celular; pela saida do PC seria um circulo (dados em dobro)
+    if [ ! -f "$RUN/usb" ] && manda_saida "" "$lan"; then
+      : > "$RUN/usb"
+      log "USB tethering ligado: saida pelo PC PAUSADA (sem circulo celular -> PC -> celular)"
+    fi
+    return 0
+  fi
+  if [ -f "$RUN/usb" ]; then
+    rm -f "$RUN/usb" "$RUN/proxima" "$RUN/espera"; echo "$agora" > "$RUN/suspensa"; echo 0 > "$RUN/oks"
+    log "USB tethering desligado: a saida pelo PC volta quando o PC responder"
+  fi
   if hotspot_pausa; then
     # hotspot ligado: saida pausada (os aparelhos do hotspot falam direto com o celular; a internet ja e a dos dados moveis)
     if [ ! -f "$RUN/hotspot" ] && manda_saida "" "$lan"; then
@@ -196,11 +422,23 @@ cmd_ligar() {
       *) echo "Opcao desconhecida: $a (use: saida ligar [--sem-lan] [--vigilia])"; return 2 ;;
     esac
   done
+  if [ ! -f "$RUN/escola-manter" ] && rede_escola; then
+    printf '%s\n' "$lan" > "$RUN/desejada"; : > "$RUN/escola"
+    rm -f "$RUN/suspensa" "$RUN/proxima" "$RUN/espera"; echo 0 > "$RUN/falhas"; echo 0 > "$RUN/oks"
+    if [ "$vig" = 1 ]; then : > "$RUN/vigilia"; else rm -f "$RUN/vigilia"; fi
+    manda_saida "" "$lan"
+    log "saida pedida no Wi-Fi da escola: fica PAUSADA ate sair dele"
+    autocura_liga
+    inicia_laco || { echo "O guarda nao subiu (veja: saida log). Rode: saida guarda"; return 1; }
+    echo "Wi-Fi da escola: a saida pelo PC fica PAUSADA (o filtro da SEDUC vale). O guarda liga sozinho fora dele, com o PC ligado."
+    return 0
+  fi
   if hotspot_pausa; then
     printf '%s\n' "$lan" > "$RUN/desejada"; : > "$RUN/hotspot"
     rm -f "$RUN/suspensa" "$RUN/proxima" "$RUN/espera"; echo 0 > "$RUN/falhas"; echo 0 > "$RUN/oks"
     if [ "$vig" = 1 ]; then : > "$RUN/vigilia"; else rm -f "$RUN/vigilia"; fi
     log "saida pedida com o hotspot ligado: fica PAUSADA ate o hotspot desligar"
+    autocura_liga
     inicia_laco || { echo "O guarda nao subiu (veja: saida log). Rode: saida guarda"; return 1; }
     echo "Hotspot ligado: a saida pelo PC fica PAUSADA (os aparelhos do hotspot falam direto com o celular). O guarda liga sozinho quando o hotspot desligar."
     return 0
@@ -220,14 +458,16 @@ cmd_ligar() {
   # com o guarda ja de pe, so o inicio do laco prendia o wake lock: prende ou solta aqui para o aviso abaixo ser verdade
   if laco_pid >/dev/null; then if [ "$vig" = 1 ]; then prende_vigilia; else solta_vigilia; fi; fi
   log "saida pelo PC ligada por voce (rede local: $lan, vigilia: $vig)"
+  autocura_liga
   inicia_laco || { echo "A saida ligou, mas o guarda nao subiu (veja: saida log). Rode: saida guarda"; return 1; }
   echo "Saida pelo PC LIGADA. O guarda vigia: se o PC sumir, a internet volta sozinha (direto); quando o PC voltar, ele religa."
   if [ "$vig" = 1 ]; then echo "Vigilia ligada: o celular nao dorme de vez para o guarda vigiar com a tela apagada (gasta bateria; para soltar: saida vigilia desligar)."; fi
 }
 
 cmd_desligar() {
-  rm -f "$RUN/desejada" "$RUN/suspensa" "$RUN/proxima" "$RUN/espera" "$RUN/falhas" "$RUN/oks" "$RUN/hotspot"
+  rm -f "$RUN/desejada" "$RUN/suspensa" "$RUN/proxima" "$RUN/espera" "$RUN/falhas" "$RUN/oks" "$RUN/hotspot" "$RUN/escola" "$RUN/usb" "$RUN/casa" "$RUN/outravpn"
   para_laco
+  autocura_desliga
   if manda_saida "" true; then
     log "saida pelo PC desligada por voce"
     echo "Saida pelo PC DESLIGADA: a internet sai direto pelo Wi-Fi ou pelos dados. O guarda parou."
@@ -253,7 +493,9 @@ cmd_vigilia() {
 cmd_status() {
   local p t
   if [ -f "$RUN/desejada" ]; then echo "Saida pelo PC: PEDIDA (ligada por voce)"; else echo "Saida pelo PC: nao pedida (para ligar: saida ligar)"; fi
-  if [ -f "$RUN/hotspot" ]; then echo "  >> PAUSADA: hotspot ligado (os aparelhos do hotspot falam direto com o celular); volta quando ele desligar"
+  if [ -f "$RUN/escola" ]; then echo "  >> PAUSADA: Wi-Fi da escola (o filtro da SEDUC vale); volta fora dele, com o PC ligado"
+  elif [ -f "$RUN/usb" ]; then echo "  >> PAUSADA: USB tethering ligado (sem circulo celular -> PC -> celular); volta quando desligar"
+  elif [ -f "$RUN/hotspot" ]; then echo "  >> PAUSADA: hotspot ligado (os aparelhos do hotspot falam direto com o celular); volta quando ele desligar"
   elif [ -f "$RUN/suspensa" ]; then
     t=$(( $(date +%s) - $(le_num suspensa) ))
     echo "  >> SUSPENSA pelo guarda ha ${t}s: a internet sai direto; ele religa quando o PC voltar"
@@ -261,6 +503,7 @@ cmd_status() {
   if p=$(laco_pid); then echo "Guarda: rodando (pid $p, um teste a cada ${INTERVALO}s)"
   elif [ -f "$RUN/desejada" ]; then echo "Guarda: PARADO (rode: saida guarda)"
   else echo "Guarda: parado"; fi
+  if [ -f "$RUN/autocura.sh" ]; then echo "Autocura: o Android reergue o guarda a cada 15 min"; fi
   if [ -f "$RUN/vigilia" ]; then echo "Vigilia (celular acordado): ligada"; else echo "Vigilia (celular acordado): desligada"; fi
   if pc_responde; then echo "PC pela Tailscale: responde"; else echo "PC pela Tailscale: NAO responde"; fi
   if internet_ok; then echo "Internet agora: ok"; else echo "Internet agora: SEM"; fi
@@ -279,12 +522,37 @@ cmd_hotspot() {
   esac
 }
 
+cmd_casa() {
+  mkdir -p "$RUN"
+  case "${1:-status}" in
+    manter) rm -f "$RUN/casa-pausar"; log "casa: a saida pelo PC CONTINUA em casa"
+            echo "Em casa (cabo ou Wi-Fi de casa) a saida pelo PC CONTINUA: tudo cifrado ate o PC." ;;
+    pausar) : > "$RUN/casa-pausar"; log "casa: a saida pelo PC PAUSA em casa"
+            echo "Em casa (cabo ou Wi-Fi de casa) a saida pelo PC PAUSA: a internet sai direto pela rede de casa (a Tailscale segue ligada)." ;;
+    status) if [ -f "$RUN/casa-pausar" ]; then echo "Em casa: a saida PAUSA (escolhido com: saida casa pausar)"; else echo "Em casa: a saida CONTINUA (padrao; para pausar: saida casa pausar)"; fi ;;
+    *) echo "Use: saida casa manter|pausar|status"; return 2 ;;
+  esac
+}
+
+cmd_escola() {
+  mkdir -p "$RUN"
+  case "${1:-status}" in
+    manter) : > "$RUN/escola-manter"; log "escola: a saida pelo PC CONTINUA no Wi-Fi da escola (escolha do Rafael, 02/12)"
+            echo "No Wi-Fi da escola a saida pelo PC CONTINUA para ESTE celular (risco assumido por voce, no seu login da SEDUC)."
+            echo "O hotspot nao passa pela VPN: so o notebook com o proxy do 'link internet' sai pelo PC. Hotspot com senha so sua." ;;
+    pausar) rm -f "$RUN/escola-manter"; log "escola: a saida pelo PC PAUSA no Wi-Fi da escola"
+            echo "No Wi-Fi da escola a saida pelo PC PAUSA (o filtro da SEDUC vale)." ;;
+    status) if [ -f "$RUN/escola-manter" ]; then echo "Wi-Fi da escola: a saida CONTINUA (escolhido com: saida escola manter)"; else echo "Wi-Fi da escola: a saida PAUSA (padrao; escolha sua: saida escola manter)"; fi ;;
+    *) echo "Use: saida escola manter|pausar|status"; return 2 ;;
+  esac
+}
+
 cmd_log() {
   local n; n=$(num "$1" 15); [ "$n" -ge 1 ] || n=15
   if [ -s "$LOG" ]; then tail -n "$n" "$LOG"; else echo "(registro vazio)"; fi
 }
 
-uso() { sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//'; }
+uso() { sed -n '2,27p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 case "${1:-}" in
   ligar) shift; cmd_ligar "$@" ;;
@@ -294,6 +562,8 @@ case "${1:-}" in
   vigilia) shift; cmd_vigilia "$@" ;;
   log) shift; cmd_log "$@" ;;
   hotspot) shift; cmd_hotspot "$@" ;;
+  casa) shift; cmd_casa "$@" ;;
+  escola) shift; cmd_escola "$@" ;;
   laco) laco ;;
   ciclo) ciclo ;;
   ajuda|-h|--help) uso ;;

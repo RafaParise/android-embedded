@@ -56,6 +56,8 @@ def mundo(tmp_path, importa_script):
     _escreve(kit / "bin" / "controle-tv", "#!/usr/bin/env python3" + chr(10) + "print(1)" + chr(10))
     _escreve(kit / "bin" / "pedidos", "#!/usr/bin/env python3" + chr(10) + "print(2)" + chr(10))
     _escreve(kit / "bin" / "telemetria", "#!/usr/bin/env python3" + chr(10) + "print(3)" + chr(10))
+    _escreve(kit / "bin" / "usbc", "#!/usr/bin/env python3" + chr(10) + "print(4)" + chr(10))
+    _escreve(kit / "bin" / "rede-root", "#!/usr/bin/env python3" + chr(10) + "print(5)" + chr(10))
     _escreve(kit / "boot" / "iniciar-a12", BOOT_FALSO)
     _escreve(kit / "QWEN.md", QWEN_MD_FALSO)
     for rel in STATUS_KIT:   # os de status vao como estao no repositorio (o instalador confere sintaxe e JSON)
@@ -180,7 +182,7 @@ def test_instalador_passa_no_bash_n_e_a_versao_confere(mundo):
 
 def test_versao_muda_quando_qualquer_arquivo_do_kit_muda(mundo):
     v0 = mundo.ponte.kit_versao()
-    for rel in ("bin/ia", "bin/caixa", "bin/saida", "bin/guarda", "bin/cel", "bin/memoria", "bin/link", "bin/controle-tv", "bin/pedidos", "bin/telemetria", "boot/iniciar-a12", "QWEN.md") + STATUS_KIT:
+    for rel in ("bin/ia", "bin/caixa", "bin/saida", "bin/guarda", "bin/cel", "bin/memoria", "bin/link", "bin/controle-tv", "bin/pedidos", "bin/telemetria", "bin/usbc", "bin/rede-root", "boot/iniciar-a12", "QWEN.md") + STATUS_KIT:
         arq = mundo.kit / rel
         antigo = arq.read_bytes()
         arq.write_bytes(antigo + b"# mudou\n")
@@ -543,7 +545,7 @@ def test_a_instalacao_real_do_repositorio_funciona_de_ponta_a_ponta(tmp_path, im
         rc, saida = celular.roda(ponte.instalador(TOKEN, URL), como="pipe")
         assert rc == 0, saida
         kit = RAIZ / "scripts" / "celular-kit"
-        for rel, destino in (("bin/ia", "bin/ia"), ("bin/caixa", "bin/caixa"), ("bin/saida", "bin/saida"), ("bin/guarda", "bin/guarda"), ("bin/cel", "bin/cel"), ("bin/memoria", "bin/memoria"), ("bin/link", "bin/link"), ("bin/controle-tv", "bin/controle-tv"), ("bin/pedidos", "bin/pedidos"), ("bin/telemetria", "bin/telemetria"), ("boot/iniciar-a12", ".termux/boot/iniciar-a12"), ("QWEN.md", ".qwen/QWEN.md")) + tuple((r, ".qwen/univo-status/" + r.split("/")[1]) for r in STATUS_KIT):
+        for rel, destino in (("bin/ia", "bin/ia"), ("bin/caixa", "bin/caixa"), ("bin/saida", "bin/saida"), ("bin/guarda", "bin/guarda"), ("bin/cel", "bin/cel"), ("bin/memoria", "bin/memoria"), ("bin/link", "bin/link"), ("bin/controle-tv", "bin/controle-tv"), ("bin/pedidos", "bin/pedidos"), ("bin/telemetria", "bin/telemetria"), ("bin/usbc", "bin/usbc"), ("bin/rede-root", "bin/rede-root"), ("boot/iniciar-a12", ".termux/boot/iniciar-a12"), ("QWEN.md", ".qwen/QWEN.md")) + tuple((r, ".qwen/univo-status/" + r.split("/")[1]) for r in STATUS_KIT):
             esperado = (kit / rel).read_bytes().decode("utf-8").replace("\r\n", "\n").rstrip("\n") + "\n"
             assert ler(celular.home / destino) == esperado, rel
         assert "[ok]  ponte do PC responde" in saida and "Pronto (kit " in saida

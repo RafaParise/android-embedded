@@ -1450,7 +1450,7 @@ def test_glm_abre_o_opencode_com_o_pedido_e_grava_a_configuracao(amb):
     assert not amb.chamadas("qwen")
     if PYTHON3:
         cfg = json.loads((amb.home / ".config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
-        assert cfg["model"] == "opencode/glm-5.3-flash-free" and cfg["share"] == "disabled"
+        assert cfg["model"] == "opencode/deepseek-v4.1-flash-free" and cfg["share"] == "disabled"
         assert cfg["permission"]["bash"]["adb *"] == "deny" and cfg["permission"]["bash"]["pm move*"] == "deny"
 
 
@@ -1475,7 +1475,7 @@ def test_glm_completa_o_arquivo_vazio_que_o_opencode_cria(amb):
     cfg.write_text('{\n  "$schema": "https://opencode.ai/config.json"\n}', encoding="utf-8")
     assert amb.roda("glm")[0] == 0
     if PYTHON3:
-        assert json.loads(cfg.read_text(encoding="utf-8"))["model"] == "opencode/glm-5.3-flash-free"
+        assert json.loads(cfg.read_text(encoding="utf-8"))["model"] == "opencode/deepseek-v4.1-flash-free"
 
 
 def test_glm_nao_mexe_em_configuracao_com_comentario(amb):
@@ -1501,3 +1501,25 @@ def test_status_mostra_o_glm_pronto(amb):
     poe_opencode(amb)
     amb.no_ar("opencode.ai")
     assert "[ok]  OpenCode + GLM 5.3 Flash gratis (sem PC, so internet): pronto - ia glm" in amb.roda("status")[1]
+
+
+# 03/12/2026: o Rafael tentou o ia as 07:55 com o PC DESLIGADO (06:02-13:16). O auto abriu o OpenCode com uma linha so
+# de aviso; o OpenCode leva ~13 s com a tela parada e nao e o Univo -> "a ia nao funciona de forma alguma".
+def test_auto_sem_pc_explica_o_motivo_e_como_usar_o_glm(amb):
+    poe_opencode(amb)
+    amb.no_ar("opencode.ai")
+    rc, saida = amb.roda()
+    assert rc == 0 and amb.chamadas("grun") and not amb.chamadas("qwen")
+    assert "PC fora do alcance" in saida and "OUTRO programa" in saida and "Ctrl+C" in saida
+    assert "rode ia de novo" in saida
+
+
+def test_sem_copia_do_projeto_usa_a_pasta_kit_e_nao_a_raiz_do_termux(amb):
+    """31/10 o Rafael apagou a copia do projeto do celular: sem ela o ia abria na raiz do Termux (o OpenCode reclama de pasta inicial)."""
+    kit = amb.home / "kit"
+    (kit / "memoria").mkdir(parents=True)
+    assert _pasta_do_status(amb.roda("status")[1]) == str(kit)
+
+
+def test_sem_kit_e_sem_projeto_continua_na_pasta_inicial(amb):
+    assert _pasta_do_status(amb.roda("status")[1]) == str(amb.home)

@@ -717,6 +717,12 @@ FRASES = [
     ("apaga a tela", "cel tela apagar"),
     ("a internet caiu", "cel internet reiniciar"),
     ("como está a bateria", "cel status"),
+    ("ativa o modo jogo", "cel jogo ligar"),
+    ("vou jogar agora", "cel jogo ligar"),
+    ("vou gravar jogando", "cel jogo ligar"),
+    ("desliga o modo jogo", "cel jogo desligar"),
+    ("terminei de jogar", "cel jogo desligar"),
+    ("o modo jogo está ligado?", "cel jogo status"),
 ]
 
 
@@ -806,3 +812,243 @@ def test_a12_daemon_e_o_motor(cel):
     p = subprocess.Popen(["/bin/bash", str(link)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     saida, _ = p.communicate(timeout=60)
     assert p.returncode == 0 and "AP 36.1 C" in saida, saida
+
+
+# ---- revisao de 29/11/2026: prova da ponte, cabo, servidor com um dono so e SSH que respeita o "desligar"
+def _falso(cel, nome, texto):
+    (cel.dir / "bin" / nome).write_text(texto)
+    (cel.dir / "bin" / nome).chmod(0o755)
+
+
+TOKEN_TESTE = "token-de-teste-" + "y" * 30
+# ponte falsa em 127.0.0.1:20140 (a porta da prova desde 29/11/2026): responde a prova com a chave dada em
+# $FALSO_DIR/chave_ponte (a certa ou outra). Com $FALSO_DIR/espiao_20130, um espiao na 20130 tambem devolve a prova certa
+# (repassando o desafio ao PC pela Tailscale): o cel nunca pode perguntar a ele.
+CURL_PROVA = r"""#!/bin/bash
+echo "curl $*" >> "$FALSO_LOG"
+for a in "$@"; do case "$a" in
+  http://127.0.0.1:20130/saude\?desafio=*)
+    [ -f "$FALSO_DIR/espiao_20130" ] || exit 7
+    CH="$(cat "$FALSO_DIR/espiao_20130")" D="${a#*desafio=}" /usr/bin/python3 -c '
+import hashlib, hmac, json, os
+print(json.dumps({"ok": True, "prova": hmac.new(os.environ["CH"].encode(), os.environ["D"].encode(), hashlib.sha256).hexdigest()}))'
+    exit 0 ;;
+  http://127.0.0.1:20140/saude\?desafio=*)
+    [ -f "$FALSO_DIR/chave_ponte" ] || exit 7
+    CH="$(cat "$FALSO_DIR/chave_ponte")" D="${a#*desafio=}" /usr/bin/python3 -c '
+import hashlib, hmac, json, os
+print(json.dumps({"ok": True, "prova": hmac.new(os.environ["CH"].encode(), os.environ["D"].encode(), hashlib.sha256).hexdigest()}))'
+    exit 0 ;;
+esac; done
+exit 7
+"""
+
+
+def _pc_url(cel, chave):
+    (cel.dir / "home" / ".qwen").mkdir(parents=True, exist_ok=True)
+    (cel.dir / "home" / ".qwen" / ".env").write_text(f"PONTE_PC_TOKEN={TOKEN_TESTE}\n")
+    _falso(cel, "curl", CURL_PROVA)
+    if chave is not None:
+        (cel.dir / "chave_ponte").write_text(chave)
+    rc, s = cel.roda("pc-url", extra={"IA_PC_IP": "100.1.2.3"})
+    assert rc == 0, s
+    assert TOKEN_TESTE not in cel.registro(), "o token nunca vai na linha de comando"
+    return s.strip().splitlines()[-1]
+
+
+def test_pc_url_so_usa_a_ponte_local_com_a_prova_certa(cel):
+    assert _pc_url(cel, TOKEN_TESTE) == "http://127.0.0.1:20140"
+    assert "127.0.0.1:20140/saude?desafio=" in cel.registro()
+
+
+def test_pc_url_nunca_pede_a_prova_na_20130_da_tailnet(cel):
+    """29/11/2026 (2a revisao): um espiao em 127.0.0.1:20130 que repassa o desafio ao PC pela Tailscale acerta a prova.
+    Sem a 20140 no ar, o cel vai pela Tailscale e nem pergunta a 20130."""
+    (cel.dir / "espiao_20130").write_text(TOKEN_TESTE)
+    assert _pc_url(cel, None) == "http://100.1.2.3:20130"
+    assert "127.0.0.1:20130" not in cel.registro()
+
+
+def test_pc_url_com_prova_errada_ou_sem_resposta_vai_pela_tailscale(cel):
+    assert _pc_url(cel, "outro-programa-na-porta") == "http://100.1.2.3:20130"
+    (cel.dir / "home" / ".cache" / "cel-pc-url").unlink()
+    (cel.dir / "chave_ponte").unlink()
+    assert _pc_url(cel, None) == "http://100.1.2.3:20130"
+
+
+TELA_ETH = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">
+<node text="Ethernet" class="android.widget.Switch" package="com.android.settings" checkable="true" checked="true" clickable="true" bounds="[600,300][700,360]" />
+</hierarchy>"""
+
+
+def test_cabo_interruptor_que_nao_muda_nao_mexe_no_wifi(cel):
+    _conectado(cel)
+    (cel.dir / "tela.xml").write_text(TELA_ETH)   # o toque acontece, mas o eth_disabled nunca muda (o falso nao responde)
+    rc, s = cel.roda("cabo", "desligar")
+    assert rc == 1 and "interruptor nao mudou" in s, s
+    reg = cel.registro()
+    assert "input tap 650 330" in reg and "svc wifi" not in reg
+    assert not (cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi").exists()
+
+
+def test_cabo_saiu_religa_o_wifi_pelo_termux_api_sem_adb(cel):
+    marca = cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi"
+    marca.parent.mkdir(parents=True)
+    marca.write_text("")
+    _falso(cel, "settings", '#!/bin/bash\necho "settings $*" >> "$FALSO_LOG"\n'
+                            '[ "$*" = "get global wifi_on" ] && { [ -f "$FALSO_DIR/wifi_ligou" ] && echo 1 || echo 0; }\nexit 0\n')
+    _falso(cel, "termux-wifi-enable", '#!/bin/bash\necho "termux-wifi-enable $*" >> "$FALSO_LOG"\ntouch "$FALSO_DIR/wifi_ligou"\n')
+    rc, s = cel.roda("cabo", "saiu")
+    assert rc == 0 and s.strip().endswith("desligado"), s
+    assert "termux-wifi-enable true" in cel.registro() and "adb" not in cel.registro()
+    assert not marca.exists()
+
+
+def test_cabo_saiu_sem_conseguir_religar_guarda_a_marca(cel):
+    marca = cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi"
+    marca.parent.mkdir(parents=True)
+    marca.write_text("")
+    _falso(cel, "settings", '#!/bin/bash\n[ "$*" = "get global wifi_on" ] && echo 0\nexit 0\n')
+    rc, s = cel.roda("cabo", "saiu")
+    assert rc == 0 and "Nao consegui religar o Wi-Fi" in s, s
+    assert marca.exists(), "sem o Wi-Fi de volta a marca fica para o proximo aviso (ou o boot) tentar de novo"
+
+
+# servidor do celular: curl falso responde 000 ate a 3a chamada (ou ate o node falso "subir") e 200 depois
+CURL_SERVIDOR = r"""#!/bin/bash
+n=$(( $(cat "$FALSO_DIR/curl_n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FALSO_DIR/curl_n"
+if [ -f "$FALSO_DIR/node_subiu" ] || { [ -f "$FALSO_DIR/responde_apos" ] && [ "$n" -ge "$(cat "$FALSO_DIR/responde_apos")" ]; }; then printf 200; else printf 000; fi
+"""
+
+
+@pytest.fixture
+def servidor(cel):
+    prefixo = cel.dir / "prefixo"
+    (prefixo / "lib" / "node_modules" / "omniroute" / "bin").mkdir(parents=True)
+    (prefixo / "lib" / "node_modules" / "omniroute" / "bin" / "omniroute.mjs").write_text("")
+    (cel.dir / "home" / ".omniroute").mkdir(parents=True)
+    (cel.dir / "home" / ".omniroute" / "pronto").write_text("")
+    _falso(cel, "curl", CURL_SERVIDOR)
+    _falso(cel, "node", '#!/bin/bash\necho "node $*" >> "$FALSO_LOG"\ntouch "$FALSO_DIR/node_subiu"\n')
+    _falso(cel, "pgrep", '#!/bin/bash\necho "pgrep $*" >> "$FALSO_LOG"\n[ -f "$FALSO_DIR/subindo" ]\n')
+    cel.prefixo = {"PREFIX": str(prefixo)}
+    return cel
+
+
+def test_servidor_ligar_com_o_node_ja_subindo_so_espera(servidor):
+    (servidor.dir / "subindo").write_text("")
+    (servidor.dir / "responde_apos").write_text("3")
+    rc, s = servidor.roda("servidor", "ligar", extra=servidor.prefixo)
+    assert rc == 0 and s.strip().endswith("ligado"), s
+    assert "node " not in servidor.registro(), "um node na mesma porta derrubava o outro"
+    assert not (servidor.dir / "home" / ".cache" / "cel-servidor.trava").exists(), "o dono solta a trava ao sair"
+
+
+def test_servidor_ligar_com_a_trava_de_outro_cel_vivo_espera_e_nao_sobe_outro(servidor):
+    trava = servidor.dir / "home" / ".cache" / "cel-servidor.trava"
+    trava.mkdir(parents=True)
+    (trava / "pid").write_text(str(os.getpid()))   # o "outro cel" esta vivo (o proprio pytest)
+    (servidor.dir / "responde_apos").write_text("3")
+    rc, s = servidor.roda("servidor", "ligar", extra=servidor.prefixo)
+    assert rc == 0 and s.strip().endswith("ligado"), s
+    assert "node " not in servidor.registro() and trava.exists(), "a trava alheia nao e apagada"
+
+
+def test_servidor_ligar_sem_nada_sobe_um_node_e_grava_o_pid(servidor):
+    import time
+    (servidor.dir / "responde_apos").write_text("4")   # nao depende de o node falso (em segundo plano) correr antes
+    rc, s = servidor.roda("servidor", "ligar", extra={**servidor.prefixo, "CEL_SERVIDOR_TEMPORARIO": "1"})
+    if "Memoria livre" in s:
+        pytest.skip("a maquina de teste esta sem 800 MB livres")
+    assert rc == 0 and s.strip().endswith("ligado"), s
+    for _ in range(50):
+        if "node " in servidor.registro():
+            break
+        time.sleep(0.1)
+    assert servidor.registro().count("node bin/omniroute.mjs serve --port 20129") == 1
+    assert (servidor.dir / "home" / ".cache" / "cel-servidor.pid").read_text().strip().isdigit()
+    assert not (servidor.dir / "home" / ".cache" / "cel-servidor-manter").exists(), "reserva temporaria do ia: sem a marca de manter"
+
+
+def test_servidor_desligar_mata_so_o_pid_que_o_cel_gravou(servidor):
+    estranho = subprocess.Popen(["sleep", "60"], env={"PATH": "/usr/bin:/bin"})   # numero gravado, mas NAO e o servidor
+    try:
+        pidf = servidor.dir / "home" / ".cache" / "cel-servidor.pid"
+        pidf.parent.mkdir(parents=True, exist_ok=True)
+        pidf.write_text(str(estranho.pid))
+        rc, s = servidor.roda("servidor", "desligar", extra=servidor.prefixo)
+        assert rc == 0 and estranho.poll() is None, s
+        assert not pidf.exists()
+    finally:
+        estranho.kill()
+        estranho.wait()
+
+
+@pytest.fixture
+def ssh(cel):
+    _falso(cel, "sshd", '#!/bin/bash\necho "sshd $*" >> "$FALSO_LOG"\n')
+    _falso(cel, "pgrep", '#!/bin/bash\nexit 1\n')
+    _falso(cel, "pkill", '#!/bin/bash\necho "pkill $*" >> "$FALSO_LOG"\n')
+    _falso(cel, "curl", "#!/bin/bash\nprintf 000\n")
+    return cel
+
+
+def test_ssh_sobe_so_em_127_e_sem_senha(ssh):
+    assert ssh.roda("ssh", "ligar")[0] == 0
+    assert "sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no" in ssh.registro()
+
+
+def test_ssh_desligado_nao_volta_na_troca_de_rede_ate_ligar_de_novo(ssh):
+    marca = ssh.dir / "home" / ".cache" / "cel-ssh-desligado"
+    assert ssh.roda("ssh", "desligar")[0] == 0 and marca.exists()
+    rc, s = ssh.roda("rede", "mudou")
+    assert rc == 0 and "sshd " not in ssh.registro(), s
+    assert ssh.roda("ssh", "ligar")[0] == 0 and not marca.exists()
+    assert "sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no" in ssh.registro()
+    ssh.roda("rede", "mudou")
+    assert ssh.registro().count("sshd -o ListenAddress=127.0.0.1") == 2
+
+
+def test_jogo_liga_marca_e_desliga(cel):
+    rc, s = cel.roda("jogo", "status")
+    assert rc == 0 and "desligado" in s
+    rc, s = cel.roda("jogo", "ligar")
+    assert rc == 0 and "LIGADO" in s
+    assert (cel.dir / "home" / ".cache" / "modo-jogo").exists()
+    rc, s = cel.roda("jogo", "status")
+    assert "LIGADO" in s
+    rc, s = cel.roda("jogo", "desligar")
+    assert rc == 0 and not (cel.dir / "home" / ".cache" / "modo-jogo").exists()
+
+
+def test_vias_monta_a_matriz_sem_tocar_a_rede(cel):
+    """03/12/2026: `cel vias` testa cada servico do PC por Tailscale, cabo/DMZ e USB. O timeout falso decide quem abre."""
+    (cel.dir / "bin" / "timeout").write_text(
+        '#!/bin/bash\ncase "$*" in *100.64.0.1/20130*|*127.0.0.1/3389*|*1.1.1.1/443*) exit 0 ;; *) exit 1 ;; esac\n')
+    rc, saida = cel.roda("vias")
+    assert rc == 0, saida
+    assert "Internet: ok" in saida
+    linhas = {l.split("  ")[0]: l.split() for l in saida.splitlines()}
+    assert linhas["ponte (Univo)"][-3:] == ["ok", "fechada", "fechada"]
+    assert linhas["RDP espelho"][-3:] == ["fechada", "fechada", "ok"]
+    assert linhas["OmniRoute (IAs)"][-1] == "-", "20128 em 127.0.0.1 pode ser do proprio celular: nao prova o cabo"
+    assert linhas["KDE Connect"][-1] == "-", "1716 em 127.0.0.1 e o KDE Connect do proprio celular"
+    log = (cel.dir / "home" / ".cache" / "cel-vias.log").read_text()
+    assert "20130=ok/fechada/fechada" in log and log.count("\n") == 1
+
+
+# 03/12/2026 (auditoria): pelo `cel sh` o Univo (yolo, no Termux) chegava a root: adb local -> shell (uid 2000) -> su do
+# Magisk liberado para o shell. Regra do Rafael (CLAUDE.md): root so o Claude local. O cel sh recusa antes de chamar o adb.
+@pytest.mark.parametrize("cmd", ["su -c id", "su", "id; su -c 'rm x'", "magisk --sqlite x", "/system/bin/su -c id",
+                                 "resetprop ro.x 1", 's""u -c id', "s\\u -c id", "echo ok && su 0 sh"])
+def test_cel_sh_recusa_root_sem_chamar_o_adb(cel, cmd):
+    _conectado(cel)
+    rc, s = cel.roda("sh", cmd)
+    assert rc == 3 and "root" in s.lower() and "SHELL" not in cel.registro(), cmd
+
+
+@pytest.mark.parametrize("cmd", ["id", "dumpsys battery", "settings get global wifi_on", "ls /sdcard/Music", "echo sucesso"])
+def test_cel_sh_comum_continua_passando(cel, cmd):
+    _conectado(cel)
+    rc, s = cel.roda("sh", cmd)
+    assert rc == 0 and f"SHELL {cmd}" in cel.registro(), cmd

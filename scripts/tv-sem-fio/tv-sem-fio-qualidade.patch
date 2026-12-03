@@ -1,0 +1,52 @@
+diff -ru orig/src/nd-pulseaudio.c novo/src/nd-pulseaudio.c
+--- orig/src/nd-pulseaudio.c	2026-01-23 02:57:54.000000000 -0300
++++ novo/src/nd-pulseaudio.c	2026-12-01 10:31:57.071610131 -0300
+@@ -441,6 +441,10 @@
+                 "device", device_name,
+                 "client-name", client_name,
+                 "do-timestamp", TRUE,
++                /* Patch tv-sem-fio: reserva maior na captura (ND_AUDIO_BUFFER_MS, padrao 400) para um soluco
++                 * da rede nao virar corte de som ("Dropped samples ... can't keep up"). */
++                "buffer-time", (gint64) (g_getenv ("ND_AUDIO_BUFFER_MS") ? g_ascii_strtoll (g_getenv ("ND_AUDIO_BUFFER_MS"), NULL, 10) : 400) * 1000,
++                "latency-time", (gint64) 20000,
+                 "server", pa_context_get_server (self->context),
+                 NULL);
+ 
+diff -ru orig/src/wfd/wfd-media-factory.c novo/src/wfd/wfd-media-factory.c
+--- orig/src/wfd/wfd-media-factory.c	2026-01-23 02:57:54.000000000 -0300
++++ novo/src/wfd/wfd-media-factory.c	2026-12-01 10:31:57.071544742 -0300
+@@ -390,7 +390,7 @@
+   queue_mpegmux_audio = gst_element_factory_make ("queue", "wfd-mpegmux-audio-queue");
+   g_object_set (queue_mpegmux_audio,
+                 "max-size-buffers", (guint) 100000,
+-                "max-size-time", 500 * GST_MSECOND,
++                "max-size-time", 1000 * GST_MSECOND,
+                 "leaky", 0,
+                 NULL);
+   success &= gst_bin_add (audio_pipeline, queue_mpegmux_audio);
+@@ -530,7 +530,16 @@
+   /* Limit initial video bitrate to 512kBit/s to ensure we don't
+    * saturate the wifi link.
+    * This is a rather bad method, but it kind of works. */
+-  bitrate_kbit = MIN (bitrate_kbit, 512 * 8);
++  /* Patch tv-sem-fio (01/12/2026): 4 Mbit/s fixos borravam o 1080p. Teto configuravel por ND_BITRATE_KBIT
++   * (padrao 12000), limitado ao maximo que a TV anuncia e a no minimo 1000. */
++  {
++    const gchar *env = g_getenv ("ND_BITRATE_KBIT");
++    guint pedido = env ? (guint) g_ascii_strtoull (env, NULL, 10) : 12000;
++    if (pedido < 1000)
++      pedido = 1000;
++    bitrate_kbit = MIN (bitrate_kbit, pedido);
++    g_message ("tv-sem-fio: bitrate de video %u kbit/s", bitrate_kbit);
++  }
+ 
+   if (resolution->interlaced)
+     g_warning ("Resolution should never be set to interlaced as that is not supported with all codecs.");
+@@ -638,6 +647,7 @@
+       g_object_set (encoder,
+                     "key-int-max", (guint) gop_size,
+                     "bitrate",  bitrate_kbit,
++                    "cpb-size", (guint) bitrate_kbit / 2, /* ~0,5 s de reserva: picos sem estourar o Wi-Fi */
+                     NULL);
+       break;
+ 

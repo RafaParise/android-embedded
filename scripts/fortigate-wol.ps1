@@ -13,7 +13,7 @@
 param([switch]$Desfazer, [switch]$Conferir, [switch]$Simular, [string]$Usuario = '')
 $ErrorActionPreference = 'Stop'
 
-$plink = 'C:\Program Files\PuTTY\plink.exe'
+$plink = if ($IsLinux -or $IsMacOS) { (Get-Command plink -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source } else { 'C:\Program Files\PuTTY\plink.exe' }  # Linux (30/11/2026): plink do Homebrew (brew install putty)
 $fortigate = '10.0.20.1'
 $wan1 = '192.168.1.40'
 $pcIp = '10.0.20.100'
@@ -27,7 +27,7 @@ $nomePolitica = 'WOL_CELULAR_PARA_PC'
 $pasta = Join-Path $PSScriptRoot '..\diagnostico'
 $log = Join-Path $pasta ('fortigate-wol-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 
-if (-not (Test-Path $plink)) { throw 'PuTTY/plink nao encontrado em C:\Program Files\PuTTY.' }
+if (-not ($plink -and (Test-Path $plink))) { throw 'PuTTY/plink nao encontrado em C:\Program Files\PuTTY.' }
 $mac = (Get-NetAdapter -Name 'Cabo FortiGate 60D' -ErrorAction SilentlyContinue).MacAddress
 if (-not $mac) { throw 'Nao achei a placa "Cabo FortiGate 60D" neste PC.' }
 $mac = $mac.Replace('-', ':').ToLower()

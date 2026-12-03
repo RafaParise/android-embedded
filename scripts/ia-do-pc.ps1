@@ -38,13 +38,23 @@ if (OmniNoAr) { Ok 'OmniRoute no ar (porta 20128; so neste PC e na tailnet)' }
 elseif ($SoVerificar) { Falha 'OmniRoute parado.' }
 else {
     Aviso 'OmniRoute parado: ligando (tarefa OmniRoute)...'
-    schtasks /run /tn OmniRoute | Out-Null
+    if ($IsLinux) { & systemctl --user start omniroute.service } else { schtasks /run /tn OmniRoute | Out-Null }   # Linux (30/11/2026): servico systemd --user
     for ($i = 0; $i -lt 30 -and -not (OmniNoAr); $i++) { Start-Sleep -Seconds 2 }
     if (OmniNoAr) { Ok 'OmniRoute ligou' } else { Falha 'OmniRoute nao ligou em 60 s (veja C:\Projetos\kit-ia-professor).' }
 }
 
 # 4) Portas da tailnet (tailscale serve): so a tailnet enxerga
-function ServeAtivo($porta) { ((& $ts serve status 2>&1 | Out-String) -match (':' + $porta + '\b')) }
+# Linux sem root (30/11/2026): a Tailscale roda pelo parise-linux/scripts/tailscale-usuario.sh, que ja leva a tailnet
+# SO as portas da lista TCP_PARA_PC dele (nao usa `tailscale serve`).
+function PortaDaListaSemRoot($porta) {
+    if (-not $IsLinux -or (Test-Path '/var/lib/tailscale/tailscaled.state')) { return $false }
+    & systemctl --user is-active -q tailscale-usuario
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $lista = Get-Content (Join-Path $HOME 'Projetos/parise-linux/scripts/tailscale-usuario.sh') -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '^TCP_PARA_PC="([^"]+)"' } | ForEach-Object { $Matches[1] }
+    return ((($lista -join ',') -split ',') -contains "$porta")
+}
+function ServeAtivo($porta) { (PortaDaListaSemRoot $porta) -or ((& $ts serve status 2>&1 | Out-String) -match (':' + $porta + '\b')) }
 function Serve($argumentos) {
     $saida = & $ts serve @argumentos 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { Falha ('tailscale serve falhou: ' + (($saida -split "`r?`n")[0]) + ' (tente: botao direito no ia-do-pc.cmd > Executar como administrador)'); return $false }
@@ -65,9 +75,9 @@ if ($AbrirOllama -or $FecharOllama) { Aviso 'O Ollama foi removido em 13/11: -Ab
 function PonteNoAr { (CodigoHttp 'http://127.0.0.1:20130/saude') -eq 200 }
 if (PonteNoAr) { Ok 'Ponte do projeto no ar (porta 20130; so neste PC e na tailnet)' }
 elseif ($SoVerificar) { Falha 'Ponte do projeto parada: rode scripts\ponte-pc.ps1 -Iniciar.' }
-elseif (Get-ScheduledTask -TaskName 'PontePC' -ErrorAction SilentlyContinue) {
-    Aviso 'Ponte do projeto parada: ligando (tarefa PontePC)...'
-    Start-ScheduledTask -TaskName 'PontePC'
+elseif ($IsLinux -or (Get-ScheduledTask -TaskName 'PontePC' -ErrorAction SilentlyContinue)) {
+    Aviso 'Ponte do projeto parada: ligando...'
+    if ($IsLinux) { & systemctl --user start ponte-pc.service } else { Start-ScheduledTask -TaskName 'PontePC' }   # Linux (30/11/2026)
     for ($i = 0; $i -lt 15 -and -not (PonteNoAr); $i++) { Start-Sleep -Seconds 1 }
     if (PonteNoAr) { Ok 'Ponte do projeto ligou' } else { Falha 'A ponte nao ligou em 15 s (veja C:\Projetos\qwen-celular\ponte.log).' }
 } else { Aviso 'A ponte do projeto ainda nao foi instalada neste PC: rode scripts\ponte-pc.ps1 -Instalar.' }

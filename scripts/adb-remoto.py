@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""adb do PC com o A12 SEM cabo, pela Tailscale (porta 5555), de qualquer lugar (Wi-Fi ou dados moveis).
+"""adb do PC com o A12 por 5 vias (29/11/2026): cabo > DMZ > rede local > gateway (hotspot/Bluetooth) > Tailscale.
 
-  python scripts/adb-remoto.py garantir   cabo ligado? usa o cabo. Sem cabo: conecta <IP do celular na tailnet>:5555
-                                          (saida 0 e a 1a linha diz "cabo", "tailscale" ou "tailscale-nova"; 1 = sem conexao)
-  python scripts/adb-remoto.py soltar     desconecta SO a conexao da tailnet (o cabo nunca e tocado)
+  python scripts/adb-remoto.py garantir   cabo ligado? usa o cabo. Sem cabo: a melhor via sem fio que responde na 5555
+                                          (1a linha: cabo | dmz | rede-local | gateway | tailscale, com "-nova" quando
+                                          esta chamada abriu a conexao; saida 1 = sem conexao). So aceita o aparelho
+                                          cujo ro.serialno bate com o do cabo (29/11/2026).
+  python scripts/adb-remoto.py garantir --manter-viva   igual, mas fica com a conexao sem fio viva mesmo havendo via
+                                          melhor (a ponte e o teclado-pc usam: nao derruba espelho/webcam no meio)
+  python scripts/adb-remoto.py soltar     desconecta SO a conexao de rede (o cabo nunca e tocado)
   python scripts/adb-remoto.py status     mostra o que ha
 
 Para os outros scripts (12/11/2026): tem_cabo(), garantir_porta(usb) (com o cabo, deixa a 5555 aberta para tirar o cabo
@@ -25,9 +29,13 @@ import threading
 import time
 
 PORTA = 5555
-IP_RESERVA = "100.64.0.2"  # IP do A12 na tailnet em 05/11 (o script prefere o que a Tailscale diz agora)
+IP_RESERVA = "100.64.0.2"  # IP do A12 na tailnet desde o reflash do root (02/12; antes 100.64.0.2) (o script prefere o que a Tailscale diz agora)
 NOME = "samsung-a12"
 _executa = subprocess.run  # os testes trocam por um falso
+# 29/11/2026: marca EXPLICITA de teste (antes era "_executa is not subprocess.run", mas o segunda-tela.py troca o _executa
+# pelo dele, sem janela, e o garantir dele caia no "modo teste": nunca testava a DMZ/rede local/gateway nem aprendia).
+# So os testes ligam: com ela, nada de rede de verdade nem arquivo de verdade.
+_SO_TESTE = False
 
 
 def roda(cmd, limite=20):
@@ -41,29 +49,188 @@ def roda(cmd, limite=20):
 # A DMZ do FortiGate (13/11/2026): com o A12 no hub da porta DMZ, o PC chega nele direto em 10.0.10.50 (<1 ms, a regra
 # 2 do FortiGate libera a 5555 so do PC). Pela Tailscale o mesmo caminho dava a volta na ONT. Conferido de 30 em 30 s.
 IP_DMZ = "10.0.10.50"
-_DMZ = {"quando": 0.0, "aberta": False}
 
 
-def _dmz_aberta():
-    """A porta 5555 do A12 responde pela DMZ? (nos testes, com o _executa falso, nunca: nada de rede de verdade)"""
-    if _executa is not subprocess.run:
+# 29/11/2026 (pedido do Rafael: "todos devem funcionar via dados moveis, Wi-Fi, cabo, hotspot, Bluetooth, Ethernet/DMZ,
+# mesmo offline"): 5 vias, nesta ordem, as 4 primeiras SEM internet:
+#   cabo USB > DMZ (10.0.10.50) > rede local (o Wi-Fi da mesma rede: o IP do celular aprendido quando ele estava ligado)
+#   > gateway (o PC ligado no hotspot, no Bluetooth/PAN ou na ancoragem do celular: o celular e' o gateway do PC)
+#   > Tailscale (vale nos dados moveis e em qualquer Wi-Fi, precisa de internet).
+# A MESMA ordem fica no coletor univo-telemetria (src/android.rs); os dois usam o mesmo arquivo de enderecos aprendidos.
+# Nunca ficam dois aparelhos no adb: escolhida uma via, as outras conexoes de rede do celular sao soltas.
+import os
+from pathlib import Path
+
+ARQ_ENDERECOS = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "univo-telemetria" / "a12-enderecos.txt"
+_PROVA = {}          # ip -> (quando, aberta): cada porta testada vale 30 s
+_INTERFACES_LOCAIS = ("wlan", "swlan", "ap", "bt-pan", "rndis", "usb", "ncm", "eth")
+
+
+def _porta_aberta(ip):
+    """A 5555 do celular responde nesse IP? (nos testes, nunca: nada de rede de verdade)"""
+    if _SO_TESTE:
         return False
     agora = time.monotonic()
-    if agora - _DMZ["quando"] < 30:
-        return _DMZ["aberta"]
+    q = _PROVA.get(ip)
+    if q and agora - q[0] < 30:
+        return q[1]
     try:
-        with socket.create_connection((IP_DMZ, PORTA), timeout=0.4):
+        with socket.create_connection((ip, PORTA), timeout=0.4):
             aberta = True
     except OSError:
         aberta = False
-    _DMZ.update(quando=agora, aberta=aberta)
+    _PROVA[ip] = (agora, aberta)
     return aberta
 
 
-def ip_celular():
-    """O endereco sem fio do A12: o da DMZ, se ele estiver la com a 5555 aberta; senao o da tailnet."""
-    if _dmz_aberta():
-        return IP_DMZ
+def _dmz_aberta():
+    return _porta_aberta(IP_DMZ)
+
+
+def enderecos_aprendidos():
+    """IPs do celular na rede local (Wi-Fi, hotspot, PAN) guardados da ultima vez que ele estava ligado. Fica so no PC."""
+    try:
+        return [l.strip() for l in ARQ_ENDERECOS.read_text(encoding="utf-8").splitlines() if l.strip()][:4]
+    except OSError:
+        return []
+
+
+def ips_locais_do_celular(saida_ip_addr):
+    """De `ip -4 -o addr show`: os IPs das interfaces locais (Wi-Fi, hotspot, PAN, ancoragem), sem a Tailscale, a DMZ,
+    os dados moveis e o 127. Pura (testada)."""
+    ips = []
+    for l in saida_ip_addr.splitlines():
+        m = re.match(r"\s*\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", l)
+        if not m:
+            continue
+        nome, ip = m.groups()
+        if not nome.startswith(_INTERFACES_LOCAIS) or ip.startswith(("127.", "100.")) or ip == IP_DMZ:
+            continue
+        ips.append(ip)
+    return ips
+
+
+def aprender(serial):
+    """Com o celular ligado, guarda os IPs locais dele (de 10 em 10 min no maximo) para a via 'rede local'."""
+    if _SO_TESTE:  # testes: nunca toca o arquivo de verdade
+        return
+    try:
+        if ARQ_ENDERECOS.exists() and time.time() - ARQ_ENDERECOS.stat().st_mtime < 600:
+            return
+    except OSError:
+        pass
+    rc, s = roda(["adb", "-s", serial, "shell", "ip -4 -o addr show"], 10)
+    if rc != 0:
+        return
+    ips = ips_locais_do_celular(s)
+    antigos = [i for i in enderecos_aprendidos() if i not in ips]
+    try:
+        ARQ_ENDERECOS.parent.mkdir(parents=True, exist_ok=True)
+        ARQ_ENDERECOS.write_text("\n".join((ips + antigos)[:4]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+# 29/11/2026: o garantir aceitava QUALQUER aparelho 'device' num IP candidato (um gateway de outra rede, um 100.x da
+# tailnet...). Agora confere o ro.serialno contra o serial que o cabo viu (guardado ao lado dos enderecos aprendidos, num
+# arquivo proprio para nao mudar o formato que o univo-telemetria le) e, sem ele, o do A12 do Rafael.
+SERIAL_A12 = "SERIAL0001"
+ARQ_SERIAL = ARQ_ENDERECOS.parent / "a12-serial.txt"
+
+
+def serial_esperado():
+    """O serial do A12: o ultimo visto pelo cabo; sem arquivo (ou nos testes), o conhecido."""
+    if not _SO_TESTE:
+        try:
+            s = ARQ_SERIAL.read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[A-Za-z0-9]{6,32}", s):
+                return s
+        except OSError:
+            pass
+    return SERIAL_A12
+
+
+# 29/11/2026 (revisao): o guardar_serial gravava o serial de QUALQUER aparelho no cabo (um celular de aluno ligado para
+# carregar passava a ser "o A12" e o garantir abria as pontes nele pela rede). Agora so grava se o modelo for o do A12.
+MODELO_A12 = "SM-A125M"
+
+
+def e_modelo_a12(serial):
+    """O aparelho do cabo e' um Galaxy A12 (ro.product.model)? Nao deu para ler = nao (falha fechada)."""
+    rc, s = roda(["adb", "-s", serial, "shell", "getprop ro.product.model"], 10)
+    return rc == 0 and s.strip() == MODELO_A12
+
+
+def guardar_serial(serial_cabo):
+    """Com o cabo ligado: guarda o serial visto por ele (so se mudou, so se o modelo e' o do A12; nunca nos testes)."""
+    if _SO_TESTE or not re.fullmatch(r"[A-Za-z0-9]{6,32}", serial_cabo or ""):
+        return
+    if serial_cabo == serial_esperado():
+        return
+    if not e_modelo_a12(serial_cabo):
+        return
+    try:
+        ARQ_SERIAL.parent.mkdir(parents=True, exist_ok=True)
+        ARQ_SERIAL.write_text(serial_cabo + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def e_o_a12(alvo):
+    """O aparelho 'alvo' (ip:5555) e' o A12? Nao deu para ler o serial = nao (falha fechada: nada de pontes nele)."""
+    rc, s = roda(["adb", "-s", alvo, "shell", "getprop ro.serialno"], 10)
+    return rc == 0 and s.strip() == serial_esperado()
+
+
+def gateways_do_pc(saida_route):
+    """Gateways padrao do PC (de `route print -4`): no hotspot, no Bluetooth/PAN ou na ancoragem do celular, o gateway
+    e' o proprio celular. Pura (testada)."""
+    gws = []
+    for l in saida_route.splitlines():
+        p = l.split()
+        if len(p) >= 4 and p[0] == "0.0.0.0" and p[1] == "0.0.0.0" and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", p[2]):
+            if p[2] not in gws:
+                gws.append(p[2])
+    return gws
+
+
+def gateways_do_pc_linux(saida_ip_route):
+    """Gateways padrao do PC no Linux (de `ip -4 route show default`: 'default via X dev Y ...'). Pura (testada)."""
+    gws = []
+    for l in saida_ip_route.splitlines():
+        m = re.match(r"\s*default\s+via\s+(\d+\.\d+\.\d+\.\d+)\b", l)
+        if m and m.group(1) not in gws:
+            gws.append(m.group(1))
+    return gws
+
+
+def _gateways():
+    if _SO_TESTE:
+        return []
+    if os.name != "nt":  # 30/11/2026: o PC agora roda Linux (o Windows segue igual)
+        rc, s = roda(["ip", "-4", "route", "show", "default"], 10)
+        return gateways_do_pc_linux(s) if rc == 0 else []
+    rc, s = roda(["route", "print", "-4"], 10)
+    return gateways_do_pc(s) if rc == 0 else []
+
+
+# 30/11/2026 (Linux): enquanto a Tailscale roda SEM root (parise-linux/scripts/tailscale-usuario.sh), o PC nao tem a
+# interface tailscale0 e nao alcanca 100.x direto. O servico repasse-tailnet escuta em 127.0.100.1:5555 (so o PC) e leva
+# ao A12 pela tailnet; aqui ele vira o "IP da tailnet". Com a Tailscale do sistema (ou no Windows), nada muda.
+IP_REPASSE = "127.0.100.1"
+
+
+def _tailscale_sem_root():
+    if _SO_TESTE or os.name == "nt" or os.path.exists("/run/tailscale/tailscaled.sock"):
+        return False
+    soquete = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), "tailscale-usuario",
+                           "tailscaled.sock")
+    return os.path.exists(soquete)
+
+
+def _ip_tailnet():
+    if _tailscale_sem_root():
+        return IP_REPASSE
     rc, s = roda(["tailscale", "status", "--json"])
     if rc == 0:
         try:
@@ -77,6 +244,36 @@ def ip_celular():
     return IP_RESERVA
 
 
+def candidatos():
+    """[(via, ip)] na ordem de preferencia, sem o cabo (que nao tem IP). A Tailscale vem sempre por ultimo."""
+    lista = [("dmz", IP_DMZ)] + [("rede-local", i) for i in enderecos_aprendidos()]
+    lista += [("gateway", g) for g in _gateways() if g not in {i for _, i in lista}]
+    return lista
+
+
+def _do_celular(serial, cands):
+    """Esse serial de rede e' o A12? (um dos candidatos ou qualquer 100.x:5555 da tailnet)"""
+    ip = serial.rsplit(":", 1)[0]
+    return serial.endswith(":%d" % PORTA) and (ip.startswith("100.") or ip == IP_REPASSE or any(ip == c for _, c in cands))
+
+
+def escolha():
+    """(via, ip) da melhor via sem fio que responde agora; ('', '') se nenhuma."""
+    for via, ip in candidatos():
+        if _porta_aberta(ip):
+            return via, ip
+    return "tailscale", _ip_tailnet()
+
+
+def ip_celular():
+    """O endereco de rede do A12: o da conexao de rede que ja esta aberta no adb; senao o da melhor via agora."""
+    cands = candidatos()
+    for s, e in aparelhos().items():
+        if e == "device" and _do_celular(s, cands):
+            return s.rsplit(":", 1)[0]
+    return escolha()[1]
+
+
 def aparelhos():
     """{serial: estado} do `adb devices`."""
     _, s = roda(["adb", "devices"])
@@ -88,23 +285,101 @@ def aparelhos():
     return r
 
 
-def garantir():
+def _via_do_ip(ip, cands):
+    return next((v for v, c in cands if c == ip), "tailscale")
+
+
+PORTA_SSH = 8022        # sshd do Termux (so 127.0.0.1 no celular): no PC em 127.0.0.1:8022
+PORTA_SERVIDOR = 20129  # servidor do celular (OmniRoute de reserva, so 127.0.0.1 no celular): no PC em 127.0.0.1:20129
+# 29/11/2026 (revisao de seguranca): a volta usa a porta da PROVA da ponte (20140), nao mais a 20130. A 20130 o PC
+# publica na tailnet (ia-do-pc.ps1, tailscale serve --tcp=20130): um app espiao no celular, ocupando 127.0.0.1:20130 sem o
+# reverse, repassava o desafio ao PC pela Tailscale e ganhava o Bearer. A 20140 so existe em 127.0.0.1 do PC e so ela
+# responde a prova (ponte-pc.py PORTA_PROVA_PADRAO); o `cel pc-url` so confia em 127.0.0.1:20140 com a prova certa.
+PORTA_PONTE = 20140     # ponte do PC (porta da prova): no celular em 127.0.0.1:20140 (adb reverse), SO pelo cabo e pela DMZ
+PORTA_PONTE_ANTIGA = 20130  # o reverse de antes de 29/11: sempre removido (sem erro se nao houver)
+
+
+def pontes(serial, via):
+    """29/11/2026: por QUALQUER via do adb (cabo USB, hub Ethernet/DMZ, Wi-Fi de casa, hotspot ou Tailscale), o PC alcanca o
+    SSH e o servidor do celular em 127.0.0.1 do PC (adb forward: so o PC enxerga). A volta (celular -> ponte do PC, sem
+    internet) usa adb reverse, que escuta em TODAS as interfaces do celular: so pelo cabo e pela DMZ (casa); nas outras
+    vias ela e' removida (no Wi-Fi da escola a 20140 nao fica exposta, mesmo pedindo token)."""
+    for p in (PORTA_SSH, PORTA_SERVIDOR):
+        roda(["adb", "-s", serial, "forward", "tcp:%d" % p, "tcp:%d" % p], 10)
+    # o reverse antigo da 20130 sai sempre (o roda ignora o erro do adb quando ele nao existe)
+    roda(["adb", "-s", serial, "reverse", "--remove", "tcp:%d" % PORTA_PONTE_ANTIGA], 10)
+    if via in ("cabo", "dmz"):
+        roda(["adb", "-s", serial, "reverse", "tcp:%d" % PORTA_PONTE, "tcp:%d" % PORTA_PONTE], 10)
+    else:
+        roda(["adb", "-s", serial, "reverse", "--remove", "tcp:%d" % PORTA_PONTE], 10)
+
+
+ORCAMENTO_GARANTIR_S = 45  # 29/11/2026: depois disso o garantir nao tenta via nova (ponte-pc.py MAX_GARANTIR_S = 120)
+
+
+def garantir(manter_viva=False):
+    """Liga o A12 pela melhor via e imprime qual: cabo | dmz | rede-local | gateway | tailscale (+ '-nova' quando esta
+    chamada abriu a conexao; quem recebe '-nova' solta no fim com `soltar`).
+
+    manter_viva (29/11/2026, `garantir --manter-viva`, usado pela ponte e pelo teclado-pc): se ja ha uma conexao sem fio
+    viva com o A12, fica com ela mesmo que agora exista uma via melhor; trocar derrubava o espelho/webcam/teclado que
+    estavam usando a atual. Sem a opcao, troca para a melhor (como antes). O cabo continua mandando nos dois casos."""
+    inicio = time.monotonic()
     lista = aparelhos()
-    alvo = "%s:%d" % (ip_celular(), PORTA)
-    if any(e == "device" and ":" not in s for s, e in lista.items()):
-        if alvo in lista:  # cabo e tailnet juntos: o adb sem -s falharia; fica so o cabo
-            roda(["adb", "disconnect", alvo])
+    cands = candidatos()
+    rede = [s for s, e in lista.items() if _do_celular(s, cands)]
+    cabo = tem_cabo(lista)
+    if cabo:
+        for s in rede:  # cabo e rede juntos: o adb sem -s falharia; fica so o cabo
+            roda(["adb", "disconnect", s])
+        guardar_serial(cabo)
+        aprender(cabo)
+        pontes(cabo, "cabo")
         print("cabo")
         return 0
-    if lista.get(alvo) == "device":
-        print("tailscale")
+    ordem = [v for v, _ in cands] + ["tailscale"]
+
+    def via_de(s):
+        return _via_do_ip(s.rsplit(":", 1)[0], cands)
+
+    vivas = sorted((s for s in rede if lista.get(s) == "device"), key=lambda s: ordem.index(via_de(s)))
+    # com --manter-viva nem procura a melhor via: a viva serve (so se for o A12, conferido abaixo)
+    via = "" if (manter_viva and vivas) else escolha()[0]
+    soltas = set()
+    for s in vivas:
+        if not manter_viva and ordem.index(via_de(s)) > ordem.index(via):
+            continue  # ha via melhor agora: esta sera trocada
+        if not e_o_a12(s):  # outro aparelho nesse IP: solta e nunca abre pontes nele (29/11/2026)
+            roda(["adb", "disconnect", s])
+            soltas.add(s)
+            continue
+        for o in rede:
+            if o != s and o not in soltas:
+                roda(["adb", "disconnect", o])
+        aprender(s)
+        pontes(s, via_de(s))
+        print(via_de(s))
         return 0
-    roda(["adb", "connect", alvo], limite=15)
-    if aparelhos().get(alvo) == "device":
-        print("tailscale-nova")
-        return 0
-    roda(["adb", "disconnect", alvo])
-    print("sem conexao: nem cabo nem a porta 5555 pela Tailscale (o celular reiniciou? religue com o cabo ou pelo cel no Wi-Fi)")
+    for s in rede:
+        if s not in soltas:
+            roda(["adb", "disconnect", s])
+    # cada via que responde, na ordem; e por fim a Tailscale. Aparelho que nao e' o A12 = solta e tenta a proxima.
+    tentativas = [(v, i) for v, i in cands if _porta_aberta(i)] + [("tailscale", _ip_tailnet())]
+    for via, ip in tentativas:
+        # 29/11/2026 (revisao): passado o orcamento, nao abre via nova (cada uma leva ate ~65 s no pior caso); assim quem
+        # chama com tempo limite (a ponte: 120 s) nunca mata o garantir no meio de um `adb connect`
+        if time.monotonic() - inicio > ORCAMENTO_GARANTIR_S:
+            break
+        alvo = "%s:%d" % (ip, PORTA)
+        roda(["adb", "connect", alvo], limite=15)
+        if aparelhos().get(alvo) == "device" and e_o_a12(alvo):
+            aprender(alvo)
+            pontes(alvo, via)
+            print(via + "-nova")
+            return 0
+        roda(["adb", "disconnect", alvo])
+    print("sem conexao: nem cabo nem a porta 5555 pela DMZ, rede local, hotspot/Bluetooth ou Tailscale (o celular reiniciou? "
+          "religue com o cabo ou pelo cel no Wi-Fi)")
     return 1
 
 
@@ -117,10 +392,12 @@ def soltar():
 
 def status():
     lista = aparelhos()
-    alvo = "%s:%d" % (ip_celular(), PORTA)
+    cands = candidatos()
     cabo = [s for s, e in lista.items() if e == "device" and ":" not in s]
     print("cabo: " + (", ".join(cabo) if cabo else "nao"))
-    print("tailnet: " + alvo + " -> " + lista.get(alvo, "nao conectado"))
+    rede = [s for s, e in lista.items() if e == "device" and _do_celular(s, cands)]
+    print("rede: " + (", ".join("%s (%s)" % (s, _via_do_ip(s.rsplit(":", 1)[0], cands)) for s in rede) if rede else "nao conectado"))
+    print("vias sem fio na ordem: " + " > ".join(v for v, _ in cands) + " > tailscale")
     return 0
 
 
@@ -271,7 +548,7 @@ class Espelho:
 def main(args):
     cmd = args[0] if args else "status"
     if cmd == "garantir":
-        return garantir()
+        return garantir(manter_viva="--manter-viva" in args[1:])
     if cmd == "soltar":
         return soltar()
     if cmd == "status":

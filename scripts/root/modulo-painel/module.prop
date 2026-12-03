@@ -1,0 +1,6 @@
+id=a12-painel
+name=A12 Painel pixel (Univo)
+version=v1
+versionCode=1
+author=Rafael Parise / Claude
+description=Botoes do painel de cima e barra de status em pixel art (sobreposicao; liga com painel-pixel.py ligar)

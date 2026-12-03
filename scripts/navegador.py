@@ -32,7 +32,9 @@ PULAR = {"script", "style", "noscript", "svg", "template", "head"}
 _INTERNOS = ["localhost", "*.localhost", "0.0.0.0", "127.*", "10.*", "192.168.*", "169.254.*", "*.ts.net", "*.local", "::1", "fe80:*", "fc*:*", "fd*:*"]
 _INTERNOS += ["172.%d.*" % i for i in range(16, 32)] + ["100.%d.*" % i for i in range(64, 128)]
 BLOQUEIA_INTERNOS = ", ".join("MAP %s ~NOTFOUND" % h for h in _INTERNOS)
-CACHE_MOTOR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright", "chromium_headless_shell-*", "*", "*.exe")
+CACHE_MOTOR = (os.path.join(os.environ.get("LOCALAPPDATA", ""), "ms-playwright", "chromium_headless_shell-*", "*", "*.exe")
+               if os.name == "nt" else  # 30/11/2026: no Linux o cache do Playwright e' ~/.cache/ms-playwright
+               os.path.join(os.path.expanduser("~"), ".cache", "ms-playwright", "chromium_headless_shell-*", "*", "headless_shell"))
 
 
 class Falha(Exception):

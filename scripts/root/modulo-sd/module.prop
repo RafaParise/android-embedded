@@ -1,0 +1,6 @@
+id=a12-sd
+name=Gerente do cartao
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Leva ao cartao portatil fotos, videos, musica e downloads que ja esfriaram (md5 com cache descartado); apps ficam na interna. Comece em simular.

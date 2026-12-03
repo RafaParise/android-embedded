@@ -246,3 +246,12 @@ def test_comando_que_perde_a_conexao_reconecta_e_repete(m, monkeypatch):
     assert m.adb("shell", "true") == (0, "ok", "")
     assert len(chamadas) == 2 and ligou == [1]
     m.ROTA.update(serial=None, tipo=None)
+
+
+def test_aparelho_zerado_devolve_tudo_so_com_a_opcao(m, monkeypatch, tmp_path):
+    guardado = {f"a{i}.txt": {"md5": "x", "pc": f"a{i}.txt"} for i in range(10)}
+    m.grava_json(tmp_path / "arquivos.json", guardado)
+    monkeypatch.setattr(m, "le_manifesto_celular", lambda: {})
+    with pytest.raises(SystemExit):
+        m.arquivos_a_devolver(tmp_path)
+    assert len(m.arquivos_a_devolver(tmp_path, zerado=True)[1]) == 10

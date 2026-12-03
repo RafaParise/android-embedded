@@ -15,6 +15,15 @@
                                                               do PC (scrcpy --new-display; padrao: Notas; o Fennec fica PRETO na tela virtual, conferido 05/11)
   python scripts/segunda-tela.py pc                           o celular vira MONITOR EXTRA do Windows (Sunshine no PC +
                                                               Moonlight no celular; instalar uma vez: segunda-tela-instalar.cmd)
+                                                              Ajusta sozinho o teto de video pela conexao (usb/wifi/dados/lento);
+                                                              --usb liga a ancoragem USB do celular (rede pelo cabo)
+  python scripts/segunda-tela.py tela-claude [ligar|desligar|trazer|foto ARQ|toque X Y] [--app PACOTE]
+                                                              TELA INVISIVEL no celular para o Claude usar o app (padrao:
+                                                              Ordoc) enquanto o celular e' tela e alto-falante do PC
+                                                              (Moonlight): foto e toque so nela; a tela do PC no celular
+                                                              nunca entra nas fotos. trazer = reabre o app nela
+  python scripts/segunda-tela.py pc-caminho [cabo|wifi]       cabo = Sunshine NAO atende pelo Wi-Fi do PC (o Moonlight entra
+                                                              pela Tailscale, que vai pelo cabo: 2 ms contra 17 ms, 27/11/2026)
   python scripts/segunda-tela.py tv                           poe a TV sem fio do Windows no melhor modo 16:9 dela (a Miracast
                                                               entra em 1024x768, 4:3, e a TV fica com barras pretas; o espelho
                                                               e o status tambem fazem isso sozinhos)
@@ -32,6 +41,7 @@ import ctypes
 import importlib.util
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +83,10 @@ def remoto():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     m._executa = _executa
+    # 29/11/2026: o adb-remoto agora so entra no modo teste pela marca _SO_TESTE (antes, trocar o _executa ja ligava o
+    # modo teste e o garantir daqui nunca testava DMZ/rede local/gateway). Com o _executa de verdade (sem janela), segue
+    # normal; com o falso dos testes deste script, liga a marca para nada tocar rede nem arquivo de verdade.
+    m._SO_TESTE = _executa is not _roda_escondido
     return m
 
 
@@ -100,7 +114,7 @@ def conecta():
     if modo == "cabo":
         cabo = [s for s, e in r.aparelhos().items() if e == "device" and ":" not in s]
         return (cabo[0] if cabo else None), False
-    return "%s:%d" % (r.ip_celular(), r.PORTA), modo == "tailscale-nova"
+    return "%s:%d" % (r.ip_celular(), r.PORTA), modo.endswith("-nova")
 
 
 def tamanho_monitor():
@@ -216,8 +230,70 @@ def melhor_modo_16x9(modos):
     return max(bons, key=lambda m: (m[0] * m[1], m[2])) if bons else None
 
 
-def mudar_resolucao(nome, w, h, hz):
-    """Troca a resolucao da tela, gravando no registro (o Windows lembra para esta TV). True se trocou."""
+_CAPTURA_REFEITA = set()
+MOONLIGHT_APP = "Desktop (estende"   # o app do Sunshine que liga o monitor do celular
+
+
+def _toque_por_texto(serial, trecho, atributo="text"):
+    """Toca no primeiro elemento do Moonlight cujo texto (ou resource-id) contem o trecho (so rotulos do Moonlight)."""
+    _executa(["adb", "-s", serial, "shell", "uiautomator dump /sdcard/st.xml"], capture_output=True, text=True, timeout=ADB_ESPERA)
+    r = _executa(["adb", "-s", serial, "shell", "cat /sdcard/st.xml"], capture_output=True, text=True, timeout=ADB_ESPERA)
+    for n in re.findall(r"<node [^>]*>", r.stdout or ""):
+        t = re.search(atributo + r'="([^"]*)"', n)
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n)
+        if t and b and trecho in t.group(1):
+            x1, y1, x2, y2 = map(int, b.groups())
+            _executa(["adb", "-s", serial, "shell", "input -d 0 tap %d %d" % ((x1 + x2) // 2, (y1 + y2) // 2)],
+                     capture_output=True, text=True, timeout=ADB_ESPERA)
+            return True
+    return False
+
+
+def reiniciar_sessao_moonlight():
+    """Reinicia o Sunshine (o usuario pode: ACE do servico ajustada em 27/11) e reabre o app do monitor no Moonlight."""
+    _executa(["sc", "stop", "SunshineService"], capture_output=True, text=True)
+    time.sleep(4)
+    _executa(["sc", "start", "SunshineService"], capture_output=True, text=True)
+    time.sleep(6)
+    serial = next((s for s, e in remoto().aparelhos().items() if e == "device"), None)
+    if not serial:
+        return False
+    _executa(["adb", "-s", serial, "shell", "am start -n com.limelight/.PcView"], capture_output=True, text=True, timeout=ADB_ESPERA)
+    time.sleep(3)
+    _toque_por_texto(serial, "RafaParise")   # o PC na lista do Moonlight
+    for _ in range(5):
+        time.sleep(2)
+        # os apps do Moonlight sao so imagem (sem texto): o 1o e' o "Desktop (estende para o celular)"
+        if _toque_por_texto(serial, "com.limelight:id/grid_image", "resource-id"):
+            return True
+    return False
+
+
+def sessao_do_sunshine():
+    """Marca da sessao aberta (posicao do ultimo CLIENT CONNECTED no registro)."""
+    try:
+        return SUNSHINE_CONF.with_name("sunshine.log").read_text(encoding="utf-8", errors="replace").rfind("CLIENT CONNECTED")
+    except OSError:
+        return -1
+
+
+def tela_capturada_pelo_sunshine():
+    """(largura, altura) que o Sunshine esta capturando na sessao aberta (ultima "Desktop resolution" depois do ultimo
+    CLIENT CONNECTED), ou None sem sessao. So le o registro dele."""
+    try:
+        txt = SUNSHINE_CONF.with_name("sunshine.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    inicio = txt.rfind("CLIENT CONNECTED")
+    if inicio < 0 or txt.rfind("CLIENT DISCONNECTED") > inicio:
+        return None
+    achados = re.findall(r"(?:Desktop resolution \[|Capture size\s*:\s*)(\d+)x(\d+)", txt[inicio:])
+    return (int(achados[-1][0]), int(achados[-1][1])) if achados else None
+
+
+def mudar_resolucao(nome, w, h, hz, refazer=False):
+    """Troca a resolucao da tela, gravando no registro (o Windows lembra para esta TV). True se trocou.
+    refazer=True aplica o modo mesmo igual (CDS_RESET): o Sunshine percebe a troca e reabre a captura."""
     if os.name != "nt":
         return False
     u = ctypes.windll.user32
@@ -227,7 +303,8 @@ def mudar_resolucao(nome, w, h, hz):
         return False
     d.dmPelsWidth, d.dmPelsHeight, d.dmDisplayFrequency = w, h, hz
     d.dmFields = 0x80000 | 0x100000 | 0x400000       # DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY
-    return u.ChangeDisplaySettingsExW(nome, ctypes.byref(d), None, 1, None) == 0   # CDS_UPDATEREGISTRY; 0 = DISP_CHANGE_SUCCESSFUL
+    flags = 1 | (0x40000000 if refazer else 0)       # CDS_UPDATEREGISTRY (| CDS_RESET)
+    return u.ChangeDisplaySettingsExW(nome, ctypes.byref(d), None, flags, None) == 0   # 0 = DISP_CHANGE_SUCCESSFUL
 
 
 def ajustar_tvs(lista=None):
@@ -296,12 +373,66 @@ def vigia_tv_uma_volta(lista=None):
     for nome, de, para, ok in ajustar_tvs(lista):
         _anota("TV %s: %dx%d -> %dx%d@%d %s" % (nome, de[0], de[1], para[0], para[1], para[2], "ok" if ok else "FALHOU"))
         feitos.append((nome, ok))
+    feitos += vigia_celular_uma_volta(lista)
     return feitos
+
+
+VIRTUAL_TAMANHO = (1600, 720)   # o monitor do celular (monitor-virtual.ps1 ligar)
+
+
+def vigia_celular_uma_volta(lista):
+    """O monitor virtual do celular (Moonlight) depois de DUPLICAR e voltar a ESTENDER (27/11/2026: ficou com faixas
+    pretas e continuou mostrando o monitor 1). Duplicar e' escolha do Rafael: so mexe quando ele JA voltou a estender
+    (nenhuma outra tela duplicada) e o virtual ficou para tras."""
+    virtuais = [m for m in lista if m.get("virtual")]
+    if not virtuais:
+        return []
+    v = virtuais[0]
+    outros_duplicados = any(m.get("monitores", 1) >= 2 for m in lista if not m.get("virtual"))
+    if v.get("monitores", 1) >= 2 and not outros_duplicados:
+        ok = estender_telas()
+        _anota("monitor do celular ficou DUPLICADO depois de estender: " + ("estendi de novo" if ok else "nao consegui estender"))
+        return [("celular-estender", ok)]
+    capturada = tela_capturada_pelo_sunshine()
+    sessao = sessao_do_sunshine()
+    if (v.get("monitores", 1) < 2 and (v["w"], v["h"]) == VIRTUAL_TAMANHO and capturada and capturada != VIRTUAL_TAMANHO
+            and sessao not in _CAPTURA_REFEITA):
+        _CAPTURA_REFEITA.add(sessao)   # UMA vez por sessao (27/11: em laco a cada 4 s so piorava)
+        # 27/11/2026 (registro do Sunshine): ao DUPLICAR o monitor do celular some ("Previous active display is no
+        # longer present") e o Sunshine passa ao monitor 1; ao voltar a ESTENDER ele NAO volta sozinho (refazer o modo
+        # nao basta: testado). So uma sessao nova acha o monitor do celular: reinicia o Sunshine e o Moonlight reconecta
+        # pelo adb.
+        ok = reiniciar_sessao_moonlight()
+        _anota("Sunshine preso em %dx%d depois de estender: sessao refeita %s" % (capturada[0], capturada[1], "ok" if ok else "FALHOU"))
+        return [("celular-sessao", ok)]
+    if v.get("monitores", 1) < 2 and (v["w"], v["h"]) != VIRTUAL_TAMANHO:
+        modos, _ = modos_da_tela(v["nome"])
+        hz = max([z for (w, h, z) in modos if (w, h) == VIRTUAL_TAMANHO] or [60])
+        ok = mudar_resolucao(v["nome"], VIRTUAL_TAMANHO[0], VIRTUAL_TAMANHO[1], hz)
+        _anota("monitor do celular em %dx%d (faixas pretas): -> %dx%d@%d %s" % (v["w"], v["h"], VIRTUAL_TAMANHO[0], VIRTUAL_TAMANHO[1], hz, "ok" if ok else "FALHOU"))
+        return [("celular-tamanho", ok)]
+    return []
+
+
+def wifi_so_manual():
+    """Pedido do Rafael (27/11/2026): o PC so entra num Wi-Fi quando ELE conecta; sem rede, o radio fica so para a TV sem
+    fio (Win+K), sem dividir o tempo com o roteador. Desfazer: netsh wlan set profileparameter name=REDE connectionmode=auto."""
+    r = _executa(["netsh", "wlan", "show", "profiles"], capture_output=True, text=True)
+    redes = [l.split(":", 1)[1].strip() for l in (r.stdout or "").splitlines()
+             if ":" in l and ("Perfis de Usu" in l or "All User Profile" in l)]
+    for rede in redes:
+        _executa(["netsh", "wlan", "set", "profileparameter", "name=" + rede, "connectionmode=manual"], capture_output=True, text=True)
+    return len(redes)
 
 
 def vigia_tv(intervalo=4, voltas=None):
     """O laco do vigia (tarefa do Windows no logon). Parado nao gasta: so o EnumDisplayMonitors a cada 4 s."""
     _anota("vigia da TV sem fio ligado (a cada %d s)" % intervalo)
+    try:
+        _anota("Wi-Fi do PC: %d rede(s) so com conexao manual (radio livre para a TV)" % wifi_so_manual())
+        so_pelo_cabo(True)   # com o PC num Wi-Fi, o Moonlight segue pelo cabo/Tailscale
+    except Exception as falha:  # noqa: BLE001
+        _anota("ajuste do Wi-Fi falhou: %s" % falha)
     n = 0
     while voltas is None or n < voltas:
         try:
@@ -337,6 +468,9 @@ def vigia_tv_remover():
 
 
 def vigia_tv_estado():
+    if os.name != "nt":  # 30/11/2026: no Linux o KDE cuida das telas (a tarefa do Windows nao existe)
+        print("Vigia da TV sem fio: so no Windows (no Linux o KDE cuida da TV sem fio)")
+        return
     r = _executa(["schtasks", "/Query", "/TN", TAREFA_VIGIA_TV, "/FO", "LIST"], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         print("Vigia da TV sem fio: NAO instalado (python scripts/segunda-tela.py vigia-tv instalar)")
@@ -634,20 +768,304 @@ def extra(app, leve):
     return roda_scrcpy(args, serial, soltar)
 
 
+# --- Tela do Claude (27/11/2026): o celular segue como 2a/3a tela do PC (Moonlight na tela de verdade) e o Claude usa o
+# app numa TELA INVISIVEL do proprio celular: toques com `input -d ID`, fotos com `screencap -d ID` (so dessa tela; a
+# tela que o Rafael ve nunca entra na foto). Conferido no A12: Moonlight e Ordoc os dois "resumed", foto com conteudo.
+TELA_CLAUDE = AQUI.parent / "diagnostico" / "tela-claude.txt"   # "PID ID_DA_TELA SERIAL"
+TELA_CLAUDE_LOG = AQUI.parent / "diagnostico" / "tela-claude.log"
+
+
+def tela_claude_ligar(app="com.ordoc.app", tamanho="1600x720/280"):
+    serial, _ = conecta()
+    exe = scrcpy()
+    if not serial or not exe:
+        print("Sem celular ou sem scrcpy.")
+        return 1
+    tela_claude_desligar(quieto=True)
+    # sem janela no PC: a imagem vai para lugar nenhum (o scrcpy exige video para criar a tela)
+    args = [exe, "-s", serial, "--new-display=" + tamanho, "--no-window", "--record=NUL", "--record-format=mkv", "--no-audio",
+            "--video-bit-rate=300K", "--max-fps=5", "--start-app=" + app]
+    log = open(TELA_CLAUDE_LOG, "w", encoding="utf-8")
+    p = _inicia(args, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    ident = None
+    for _ in range(40):
+        time.sleep(0.5)
+        try:
+            achado = re.search(r"New display: .*\(id=(\d+)\)", TELA_CLAUDE_LOG.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            achado = None
+        if achado:
+            ident = achado.group(1)
+            break
+    if not ident:
+        print("A tela invisivel nao abriu (veja %s)." % TELA_CLAUDE_LOG)
+        return 1
+    TELA_CLAUDE.write_text("%d %s %s\n" % (p.pid, ident, serial), encoding="utf-8")
+    print("Tela do Claude: id %s, app %s. Toque: adb -s %s shell input -d %s tap X Y | foto: adb -s %s exec-out screencap -d %s -p"
+          % (ident, app, serial, ident, serial, ident))
+    return 0
+
+
+def _tela_claude():
+    """(id da tela invisivel, serial) se ela esta ligada; senao (None, None)."""
+    try:
+        pid, ident, serial = TELA_CLAUDE.read_text(encoding="utf-8").split()[:3]
+    except (OSError, ValueError):
+        return None, None
+    r = _executa(["adb", "-s", serial, "shell", "dumpsys display | grep -c 'displayId %s'" % ident],
+                 capture_output=True, text=True, timeout=ADB_ESPERA)
+    return (ident, serial) if (r.stdout or "").strip() not in ("", "0") else (None, None)
+
+
+def tela_claude_foto(destino):
+    """Foto SO da tela invisivel (27/11/2026: "a tela do PC fica invisivel para o Claude e outras IAs, mas visivel
+    fisicamente"). A tela de verdade do celular (Moonlight com o PC) nunca e' fotografada por aqui."""
+    ident, serial = _tela_claude()
+    if not ident or ident == "0":
+        print("Tela do Claude desligada: ligue com 'tela-claude ligar' (a tela do celular nao e' fotografada).")
+        return 1
+    with open(destino, "wb") as f:
+        r = subprocess.run(["adb", "-s", serial, "exec-out", "screencap", "-d", ident, "-p"], stdout=f, timeout=30)
+    print("Foto da tela invisivel em %s" % destino if r.returncode == 0 else "Nao consegui fotografar.")
+    return r.returncode
+
+
+def tela_claude_toque(x, y):
+    ident, serial = _tela_claude()
+    if not ident or ident == "0":
+        print("Tela do Claude desligada.")
+        return 1
+    _executa(["adb", "-s", serial, "shell", "input -d %s tap %d %d" % (ident, x, y)], capture_output=True, text=True,
+             timeout=ADB_ESPERA)
+    return 0
+
+
+def tela_claude_trazer(app="com.ordoc.app"):
+    """O app voltou para a tela do celular (ex.: o Rafael tocou no icone)? Reabre ele na tela invisivel."""
+    ident, serial = _tela_claude()
+    if not ident:
+        return tela_claude_ligar(app)
+    r = _executa(["adb", "-s", serial, "shell", "cmd package resolve-activity --brief " + app], capture_output=True,
+                 text=True, timeout=ADB_ESPERA)
+    comp = ((r.stdout or "").strip().splitlines() or [""])[-1]
+    if "/" not in comp:
+        print("App %s nao encontrado." % app)
+        return 1
+    # NEW_TASK | CLEAR_TASK: a tarefa recomeca na tela invisivel (a da tela do celular e' fechada)
+    _executa(["adb", "-s", serial, "shell", "am start --display %s -f 0x10008000 -n %s" % (ident, comp)],
+             capture_output=True, text=True, timeout=ADB_ESPERA)
+    print("%s aberto na tela do Claude (id %s)." % (app, ident))
+    return 0
+
+
+def tela_claude_desligar(quieto=False):
+    try:
+        pid = TELA_CLAUDE.read_text(encoding="utf-8").split()[0]
+    except (OSError, IndexError):
+        if not quieto:
+            print("Tela do Claude ja estava desligada.")
+        return 0
+    _executa(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, text=True)
+    TELA_CLAUDE.unlink(missing_ok=True)
+    if not quieto:
+        print("Tela do Claude desligada (o app volta para a tela do celular).")
+    return 0
+
+
+LINUX = os.name != "nt"  # 30/11/2026: o PC roda Linux (Bazzite); o Sunshine e' o servico de usuario `sunshine`
+
+
+def _sunshine_servico(acao):
+    """Liga/para/reinicia o Sunshine: servico do Windows (sc) ou de usuario no Linux (systemctl --user)."""
+    if LINUX:
+        return _executa(["systemctl", "--user", acao, "sunshine"], capture_output=True, text=True)
+    return _executa(["sc", {"restart": "stop"}.get(acao, acao), "SunshineService"], capture_output=True, text=True)
+
+
 def sunshine_instalado():
+    if LINUX:
+        r = _executa(["systemctl", "--user", "is-active", "sunshine"], capture_output=True, text=True)
+        estado = (r.stdout or "").strip()
+        return estado in ("active", "inactive", "activating", "failed"), estado == "active"
     r = _executa(["sc", "query", "SunshineService"], capture_output=True, text=True)
     return r.returncode == 0, ("RUNNING" in (r.stdout or ""))
 
 
-def pc():
+def ip_do_pc():
+    """O IP do PC na Tailscale agora (o de 100.64.0.1 era o do Windows; o Linux pode ter outro)."""
+    try:
+        r = _executa(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10)
+        ip = (r.stdout or "").strip().splitlines()[0] if (r.stdout or "").strip() else ""
+        return ip if ip.startswith("100.") else PC_IP
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        return PC_IP
+
+
+# --- Caminho e qualidade do monitor extra (27/11/2026: "esta travando e o som picotando") ---------------------------
+# Medido: o video saia pelo Wi-Fi do PC (a placa divide o radio com a TV sem fio): ping ao celular 17 ms de media e 59
+# de pico. Pelo cabo (Tailscale direto) o MESMO celular: 2 ms de media e 4 de pico. Por isso o Sunshine passa a aceitar
+# o Moonlight so pelo cabo/Tailscale (regra de firewall abaixo) e o teto de video segue a conexao do celular.
+SUNSHINE_CONF = (pathlib.Path.home() / ".config" / "sunshine" / "sunshine.conf" if os.name != "nt"
+                 else pathlib.Path(r"C:\Program Files\Sunshine\config\sunshine.conf"))
+SUNSHINE_EXE = r"C:\Program Files\Sunshine\sunshine.exe"
+COPIA_CONF = AQUI.parent / "diagnostico" / "sunshine.conf.original"
+REGRA_WIFI = "Segunda tela: Sunshine fora do Wi-Fi do PC"
+# caminho -> (teto em kbit/s, FEC em %, quadros sugeridos no Moonlight, explicacao)
+PERFIS = {
+    "usb": (15000, 10, 60, "cabo USB (ancoragem USB)"),
+    "wifi": (8000, 20, 60, "Wi-Fi (o A12 so tem 2,4 GHz)"),
+    "dados": (2500, 30, 30, "dados moveis (cerca de 19 MB por minuto de video [Palpite: conta pelo teto])"),
+    "lento": (1500, 35, 30, "Tailscale por retransmissao (DERP) ou sinal fraco"),
+}
+
+
+def caminho_do_celular(serial):
+    """usb, wifi, dados ou lento, pelo que o proprio celular e a Tailscale dizem (sem dado pessoal)."""
+    if serial and ":" not in serial:
+        return "usb"
+    r = _executa(["adb", "-s", serial, "shell", "dumpsys connectivity | grep -c 'ni{WIFI CONNECTED'"],
+                 capture_output=True, text=True, timeout=ADB_ESPERA) if serial else None
+    wifi = bool(r and (r.stdout or "").strip().isdigit() and int(r.stdout.strip()) > 0)
+    t = _executa(["tailscale", "status"], capture_output=True, text=True)
+    linha = next((l for l in (t.stdout or "").splitlines() if "android" in l), "")
+    if "relay" in linha:
+        return "lento"
+    return "wifi" if wifi else "dados"
+
+
+def _conf_com(texto, valores):
+    """sunshine.conf com as chaves trocadas (as outras linhas ficam como estao)."""
+    linhas = [l for l in texto.splitlines() if l.split("=")[0].strip() not in valores]
+    return "\n".join(linhas + ["%s = %s" % (k, v) for k, v in valores.items()]) + "\n"
+
+
+def sunshine_transmitindo():
+    """Ha um Moonlight assistindo agora? (o registro diz CLIENT CONNECTED sem DISCONNECTED depois)."""
+    try:
+        txt = SUNSHINE_CONF.with_name("sunshine.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return txt.rfind("CLIENT CONNECTED") > txt.rfind("CLIENT DISCONNECTED")
+
+
+def aplicar_perfil(nome):
+    """Teto de video e correcao de erros do Sunshine para o caminho. Copia o original uma vez; reinicia o Sunshine so se
+    mudou e ninguem esta assistindo. Volta (mudou, mensagem)."""
+    teto, fec, _, _ = PERFIS[nome]
+    valores = {"max_bitrate": teto, "fec_percentage": fec, "amd_enforce_hrd": "enabled"}  # HRD: sem picos de bitrate
+    try:
+        antes = SUNSHINE_CONF.read_text(encoding="utf-8")
+    except OSError:
+        return False, "sunshine.conf nao encontrado"
+    novo = _conf_com(antes, valores)
+    if novo.strip() == antes.strip():
+        return False, "Sunshine ja no perfil %s" % nome
+    try:
+        if not COPIA_CONF.exists():
+            COPIA_CONF.parent.mkdir(parents=True, exist_ok=True)
+            COPIA_CONF.write_text(antes, encoding="utf-8")
+        SUNSHINE_CONF.write_text(novo, encoding="utf-8")
+    except PermissionError:
+        return False, "sem permissao para ajustar o Sunshine (abra a Segunda tela como administrador)"
+    if sunshine_transmitindo():
+        return True, "perfil %s gravado; vale ao sair do Moonlight e entrar de novo" % nome
+    if LINUX:
+        _sunshine_servico("restart")
+    else:
+        _executa(["sc", "stop", "SunshineService"], capture_output=True, text=True)
+        time.sleep(2)
+        _executa(["sc", "start", "SunshineService"], capture_output=True, text=True)
+    return True, "Sunshine no perfil %s (%d kbit/s no maximo)" % (nome, teto)
+
+
+def _ps(comando):
+    return _executa(["powershell", "-NoProfile", "-Command", comando], capture_output=True, text=True)
+
+
+def so_pelo_cabo(ligar=True):
+    """Regra do firewall: o Sunshine nao atende pelo Wi-Fi do PC; o Moonlight entra pelo endereco da Tailscale, que vai
+    pelo cabo (ou pelo melhor caminho que houver: Wi-Fi de fora, dados moveis, ancoragem USB). Desfazer: ligar=False."""
+    if LINUX:  # firewall do Linux exige root: fica para o configurar-como-root.sh (o Moonlight ja entra pela Tailscale)
+        return not ligar
+    _ps("Remove-NetFirewallRule -DisplayName '%s' -ErrorAction SilentlyContinue" % REGRA_WIFI)
+    if not ligar:
+        return True
+    r = _ps("New-NetFirewallRule -DisplayName '%s' -Direction Inbound -Action Block -Program '%s' -InterfaceAlias 'Wi-Fi' "
+            "| Out-Null; 'ok'" % (REGRA_WIFI, SUNSHINE_EXE))
+    return "ok" in (r.stdout or "")
+
+
+def ancorar_usb(serial):
+    """Liga a ancoragem USB do celular (rede de verdade pelo cabo, UDP incluso) e poe a placa nova no fim da fila do
+    Windows (metrica 9000), para o PC NUNCA usar os dados moveis do celular como internet. [Palpite: conferir no A12]"""
+    _executa(["adb", "-s", serial, "shell", "svc usb setFunctions rndis"], capture_output=True, text=True, timeout=ADB_ESPERA)
+    if LINUX:  # a placa do rndis_host; metrica 9000 pelo NetworkManager (sem root na sessao do Rafael), so ate desligar
+        for _ in range(15):
+            for placa in sorted(pathlib.Path("/sys/class/net").glob("*")):
+                try:
+                    driver = os.path.basename(os.readlink(placa / "device" / "driver"))
+                except OSError:
+                    continue
+                if driver in ("rndis_host", "cdc_ncm", "cdc_ether"):
+                    _executa(["nmcli", "device", "modify", placa.name, "ipv4.route-metric", "9000",
+                              "ipv6.route-metric", "9000"], capture_output=True, text=True)
+                    return placa.name
+            time.sleep(1)
+        return None
+    for _ in range(15):
+        r = _ps("Get-NetAdapter | Where-Object { $_.InterfaceDescription -match 'NDIS' -and $_.Status -eq 'Up' } | "
+                "ForEach-Object { Set-NetIPInterface -InterfaceIndex $_.ifIndex -InterfaceMetric 9000; $_.Name }")
+        if (r.stdout or "").strip():
+            return (r.stdout or "").strip().splitlines()[0]
+        time.sleep(1)
+    return None
+
+
+def pc_caminho(acao):
+    if acao == "wifi":
+        so_pelo_cabo(False)
+        print("Sunshine atende tambem pelo Wi-Fi do PC (como antes).")
+        return 0
+    if acao == "cabo":
+        ok = so_pelo_cabo(True)
+        print("Sunshine so pelo cabo/Tailscale: " + ("ligado" if ok else "NAO consegui (precisa de administrador)"))
+        return 0 if ok else 1
+    if LINUX:
+        print("Sunshine fora do Wi-Fi do PC: no Linux isso e' do firewall (root); o Moonlight entra pela Tailscale.")
+        return 0
+    r = _ps("(Get-NetFirewallRule -DisplayName '%s' -ErrorAction SilentlyContinue) -ne $null" % REGRA_WIFI)
+    print("Sunshine fora do Wi-Fi do PC: " + ("sim" if "True" in (r.stdout or "") else "nao"))
+    return 0
+
+
+def pc(usb=False):
     instalado, rodando = sunshine_instalado()
+    if not instalado and LINUX:
+        print("Sunshine nao encontrado: no Linux ele e' o servico de usuario `sunshine` (parise-linux, linha 86).")
+        return 2
     if not instalado:
         print("O celular como monitor do PC precisa de 2 programas no PC (uma vez so, como administrador):")
         print("  clique com o botao direito em scripts\\segunda-tela-instalar.cmd > Executar como administrador.")
         return 2
     if not rodando:
-        _executa(["sc", "start", "SunshineService"], capture_output=True, text=True)
-    print("Sunshine ligado no PC. No celular: abra o Moonlight, toque no PC (ou + e digite " + PC_IP + ")")
+        _sunshine_servico("start")
+    serial = next((s for s, e in remoto().aparelhos().items() if e == "device"), None)
+    if usb and serial and ":" not in serial:
+        placa = ancorar_usb(serial)
+        print("Ancoragem USB: " + ("ligada (%s, nunca usada como internet do PC)" % placa if placa else "nao subiu; siga pelo Wi-Fi"))
+    nome = caminho_do_celular(serial) if serial else "wifi"
+    _, msg = aplicar_perfil(nome)
+    teto, _, quadros, explica = PERFIS[nome]
+    print("Conexao do celular: %s -> %s" % (explica, msg))
+    print("No Moonlight (Configuracoes): 720p, %d quadros, taxa de bits %d Mbit/s; 'Tocar audio no PC' DESLIGADO."
+          % (quadros, max(1, teto // 1000)))
+    print("Sunshine ligado no PC. No celular: abra o Moonlight, toque no PC (ou + e digite " + ip_do_pc() + ")")
+    if LINUX:
+        print("e escolha 'Desktop (estende para o celular)': o celular mostra a tela do PC (no Linux o Sunshine espelha;")
+        print("monitor virtual a parte exige root/EDID, fica para depois). PIN da primeira vez: https://localhost:47990/pin.")
+        print("Ao terminar: python3 scripts/segunda-tela.py pc-parar (o Sunshine para e nao gasta nada).")
+        return 0
     print("e escolha 'Monitor extra (celular)': o PC liga um monitor virtual de 1600x720 a DIREITA da tela e o celular o mostra;")
     print("arraste janelas para a direita. Ao sair do Moonlight o monitor virtual desliga sozinho (scripts\\monitor-virtual.ps1).")
     print("'Desktop' no Moonlight = espelhar a tela principal. Primeira vez: o Moonlight mostra um PIN; digite-o em https://localhost:47990/pin.")
@@ -656,7 +1074,7 @@ def pc():
 
 
 def pc_parar():
-    _executa(["sc", "stop", "SunshineService"], capture_output=True, text=True)
+    _sunshine_servico("stop")
     print("Sunshine parado.")
     return 0
 
@@ -739,7 +1157,20 @@ def main(args):
     if cmd == "extra":
         return extra(app, leve)
     if cmd == "pc":
-        return pc()
+        return pc("--usb" in args)
+    if cmd == "tela-claude":
+        acao = args[1] if len(args) > 1 else "ligar"
+        if acao == "desligar":
+            return tela_claude_desligar()
+        if acao == "foto":
+            return tela_claude_foto(args[2] if len(args) > 2 and not args[2].startswith("--") else str(AQUI.parent / "diagnostico" / "tela-claude.png"))
+        if acao == "toque" and len(args) > 3 and args[2].isdigit() and args[3].isdigit():
+            return tela_claude_toque(int(args[2]), int(args[3]))
+        if acao == "trazer":
+            return tela_claude_trazer(app or "com.ordoc.app")
+        return tela_claude_ligar(app or "com.ordoc.app")
+    if cmd == "pc-caminho":
+        return pc_caminho(args[1] if len(args) > 1 else "")
     if cmd == "pc-parar":
         return pc_parar()
     if cmd == "status":

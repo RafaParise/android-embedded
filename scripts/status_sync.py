@@ -14,6 +14,17 @@ Uso: python scripts/status_sync.py conferir      (saida 0 = tudo igual a fonte; 
 """
 from __future__ import annotations
 
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
+
 import argparse
 import importlib.util
 import sys
@@ -21,7 +32,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 FONTE = RAIZ / "scripts" / "celular-kit" / "status"
-WINDOWS_PADRAO = (Path(r"C:\Projetos\univo-windows"), Path("/mnt/c/Projetos/univo-windows"))
+WINDOWS_PADRAO = (Path(_CAMINHO_PC('Projetos', 'univo-windows')), Path("/mnt/c/Projetos/univo-windows"))
 
 
 def _logica():

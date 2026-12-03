@@ -11,9 +11,16 @@
 //!   a12m custo                                       quanto o proprio vigia gasta (RSS e CPU media desde que subiu)
 //!   a12m parar                                       para o vigia
 //!   a12m conferir                                    o que o sistema permite (freezer, lmkd, RAM Plus)
+//!
+//! Desde 01/12/2026 o vigia tambem grava o spool do univo-telemetria (src/spool.rs): 1 linha por minuto por medida
+//! (agregada) e os mesmos eventos de episodios.jsonl, em /data/local/tmp/univo-tel/spool, que o PC le pelo adb.
+//! Com root (su presente), mais as zonas termicas de /sys/class/thermal, uma vez por minuto.
 
 mod leitura;
 mod sistema;
+mod spool;
+
+use spool::Det;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -190,6 +197,15 @@ fn vigiar(args: &[String]) -> ExitCode {
     let calmo = Duration::from_secs(valor_de(args, "--intervalo").unwrap_or(15).clamp(5, 600));
     let atento = Duration::from_secs(10);
     let mut tuneis_antes = leitura::tuneis(&sistema::ler("/proc/net/dev"));
+    // spool: sem pasta (sem permissao) o vigia segue so com episodios.jsonl
+    let mut sp = spool::pasta().and_then(|d| spool::Spool::novo(d, spool::TETO_TOTAL));
+    let mut termico = Termico::novo();
+    let mut ag = spool::Agregador::default();
+    evento(&mut sp, "a12m_vigia_ligado", &[
+        ("intervalo_s", Det::N(calmo.as_secs() as f64)),
+        ("tuneis", Det::N(tuneis_antes.len() as f64)),
+        ("root", Det::B(termico.su.is_some())),
+    ]);
     gravar(&p, &format!(
         "{{\"evento\":\"vigia_ligado\",\"quando\":{},\"intervalo_s\":{},\"tuneis\":{}}}",
         sistema::js(&agora()), calmo.as_secs(), sistema::textos_json(&tuneis_antes)
@@ -229,6 +245,22 @@ fn vigiar(args: &[String]) -> ExitCode {
                     sistema::js(&agora()), espera[0], espera[1], espera[2], avg10[0], avg10[1], avg10[2],
                     lista(&top_cpu), sistema::lista_json(&top_ram, "mb")
                 ));
+                // so o primeiro de cada lista (nome ja filtrado por nome_exibicao; o spool limpa de novo)
+                let cpu1 = top_cpu.first().map(|(n, x)| (n.clone(), *x));
+                let ram1 = top_ram.first().map(|(n, x)| (n.clone(), *x as f64));
+                let nome = |v: &Option<(String, f64)>, i: usize| v.as_ref().map(|x| if i == 0 { Det::T(x.0.clone()) } else { Det::N(x.1) });
+                let mut det = vec![
+                    ("espera_cpu", Det::N(espera[0])), ("espera_mem", Det::N(espera[1])), ("espera_io", Det::N(espera[2])),
+                    ("avg10_cpu", Det::N(avg10[0])), ("avg10_mem", Det::N(avg10[1])), ("avg10_io", Det::N(avg10[2])),
+                    ("mem_disponivel_mb", Det::N(disp as f64)),
+                ];
+                for (k, v) in [("top_cpu", nome(&cpu1, 0)), ("top_cpu_pct", nome(&cpu1, 1)),
+                               ("top_ram", nome(&ram1, 0)), ("top_ram_mb", nome(&ram1, 1))] {
+                    if let Some(v) = v {
+                        det.push((k, v));
+                    }
+                }
+                evento(&mut sp, "a12m_pressao_inicio", &det);
                 aberto = Some(Episodio { inicio_s: agora_s(), pico_espera: espera, pico_avg10: avg10 });
             }
             Some(ep) => {
@@ -243,19 +275,46 @@ fn vigiar(args: &[String]) -> ExitCode {
                         "{{\"evento\":\"fim\",\"quando\":{},\"duracao_s\":{},\"pico_espera_pct\":{{\"cpu\":{},\"mem\":{},\"io\":{}}},\"pico_avg10\":{{\"cpu\":{},\"mem\":{},\"io\":{}}}}}",
                         sistema::js(&agora()), agora_s().saturating_sub(ep.inicio_s), e[0], e[1], e[2], a[0], a[1], a[2]
                     ));
+                    evento(&mut sp, "a12m_pressao_fim", &[
+                        ("duracao_s", Det::N(agora_s().saturating_sub(ep.inicio_s) as f64)),
+                        ("pico_espera_cpu", Det::N(e[0])), ("pico_espera_mem", Det::N(e[1])), ("pico_espera_io", Det::N(e[2])),
+                        ("pico_avg10_cpu", Det::N(a[0])), ("pico_avg10_mem", Det::N(a[1])), ("pico_avg10_io", Det::N(a[2])),
+                    ]);
                     aberto = None;
                 }
             }
             None => {}
         }
-        sinais(&p, &mut tuneis_antes, &mut calor, &mut baixa);
+        let (temps, mem) = sinais(&p, &mut sp, &mut tuneis_antes, &mut calor, &mut baixa);
+        // 1 linha por minuto por medida: o agregador so devolve linhas na virada do minuto
+        let amostra = spool::Amostra {
+            espera,
+            avg10,
+            disp_mb: (mem.total_mb > 0).then_some(mem.disponivel_mb),
+            swap_mb: (mem.total_mb > 0).then(|| mem.swap_usado_mb()),
+            ap_c: temps.iter().find(|(n, _)| n == "AP").map(|x| x.1),
+            bat_c: temps.iter().find(|(n, _)| n == "BAT").map(|x| x.1),
+            tuneis: tuneis_antes.len(),
+        };
+        let linhas = ag.amostra(agora_s(), &amostra, || termico.ler(&mut sp));
+        if let Some(s) = sp.as_mut() {
+            s.gravar(agora_s(), &linhas);
+        }
     }
 }
 
 /// Tuneis da VPN, calor e memoria livre baixa: so grava quando algo muda (abre ou fecha), nunca a cada leitura.
-fn sinais(p: &Path, tuneis_antes: &mut Vec<String>, calor: &mut Option<(u64, f64, f64)>, baixa: &mut Option<(u64, u64)>) {
+/// Devolve as temperaturas e a memoria lidas, para o agregador do spool (sem ler de novo).
+fn sinais(
+    p: &Path,
+    sp: &mut Option<spool::Spool>,
+    tuneis_antes: &mut Vec<String>,
+    calor: &mut Option<(u64, f64, f64)>,
+    baixa: &mut Option<(u64, u64)>,
+) -> (Vec<(String, f64)>, leitura::Memoria) {
     let tun = leitura::tuneis(&sistema::ler("/proc/net/dev"));
     if tun != *tuneis_antes {
+        evento(sp, "a12m_tuneis", &[("agora", Det::N(tun.len() as f64)), ("antes", Det::N(tuneis_antes.len() as f64))]);
         gravar(p, &format!(
             "{{\"evento\":\"tuneis\",\"quando\":{},\"agora\":{},\"antes\":{}}}",
             sistema::js(&agora()), sistema::textos_json(&tun), sistema::textos_json(tuneis_antes)
@@ -272,10 +331,16 @@ fn sinais(p: &Path, tuneis_antes: &mut Vec<String>, calor: &mut Option<(u64, f64
                     "{{\"evento\":\"calor_inicio\",\"quando\":{},\"temperatura_c\":{}}}",
                     sistema::js(&agora()), sistema::temps_json(&temps)
                 ));
+                evento(sp, "a12m_calor_inicio", &[("ap_c", Det::N(ap)), ("bat_c", Det::N(bat))]);
                 *calor = Some((agora_s(), ap, bat));
             }
             Some(false) => {
                 if let Some((ini, pa, pb)) = calor.take() {
+                    evento(sp, "a12m_calor_fim", &[
+                        ("duracao_s", Det::N(agora_s().saturating_sub(ini) as f64)),
+                        ("pico_ap_c", Det::N(pa.max(ap))),
+                        ("pico_bat_c", Det::N(pb.max(bat))),
+                    ]);
                     gravar(p, &format!(
                         "{{\"evento\":\"calor_fim\",\"quando\":{},\"duracao_s\":{},\"pico_c\":{{\"AP\":{},\"BAT\":{}}}}}",
                         sistema::js(&agora()), agora_s().saturating_sub(ini), pa.max(ap), pb.max(bat)
@@ -299,10 +364,18 @@ fn sinais(p: &Path, tuneis_antes: &mut Vec<String>, calor: &mut Option<(u64, f64
                     "{{\"evento\":\"memoria_baixa_inicio\",\"quando\":{},\"mem_disponivel_mb\":{disp},\"swap_usado_mb\":{}}}",
                     sistema::js(&agora()), mem.swap_usado_mb()
                 ));
+                evento(sp, "a12m_memoria_baixa_inicio", &[
+                    ("mem_disponivel_mb", Det::N(disp as f64)),
+                    ("swap_usado_mb", Det::N(mem.swap_usado_mb() as f64)),
+                ]);
                 *baixa = Some((agora_s(), disp));
             }
             Some(false) => {
                 if let Some((ini, minimo)) = baixa.take() {
+                    evento(sp, "a12m_memoria_baixa_fim", &[
+                        ("duracao_s", Det::N(agora_s().saturating_sub(ini) as f64)),
+                        ("minimo_mb", Det::N(minimo.min(disp) as f64)),
+                    ]);
                     gravar(p, &format!(
                         "{{\"evento\":\"memoria_baixa_fim\",\"quando\":{},\"duracao_s\":{},\"minimo_mb\":{}}}",
                         sistema::js(&agora()), agora_s().saturating_sub(ini), minimo.min(disp)
@@ -315,6 +388,62 @@ fn sinais(p: &Path, tuneis_antes: &mut Vec<String>, calor: &mut Option<(u64, f64
                 }
             }
         }
+    }
+    (temps, mem)
+}
+
+/// Evento no spool (o mesmo que vai ao episodios.jsonl, em formato raso). Sem spool, nada.
+fn evento(sp: &mut Option<spool::Spool>, nome: &str, det: &[(&str, Det)]) {
+    if let (Some(s), Some(l)) = (sp.as_mut(), spool::linha_evento(agora_s(), nome, det)) {
+        s.gravar(agora_s(), &[l]);
+    }
+}
+
+/// Extras da virada do minuto: zonas termicas (direto, se o vigia ja roda como root; senao pelo su) e o custo do
+/// proprio vigia (RSS e CPU no minuto), para a regra de ouro "medir o custo".
+struct Termico {
+    su: Option<String>,
+    falhas: u32,
+    cpu_antes: Option<(u64, Instant)>,
+    /// ultima leitura pelo su: com root, 1 chamada a cada 5 min (cada `su` = aviso/registro no Magisk)
+    su_ultima: Option<Instant>,
+}
+
+const SU_INTERVALO: Duration = Duration::from_secs(300);
+
+impl Termico {
+    fn novo() -> Termico {
+        Termico { su: sistema::su_caminho(), falhas: 0, cpu_antes: None, su_ultima: None }
+    }
+
+    fn ler(&mut self, sp: &mut Option<spool::Spool>) -> Vec<(String, f64)> {
+        let mut v = Vec::new();
+        let mut texto = spool::ler_zonas(Path::new("/sys/class/thermal"));
+        if texto.is_empty() {
+            let na_hora = self.su_ultima.map_or(true, |t| t.elapsed() >= SU_INTERVALO);
+            if let (Some(su), true) = (self.su.clone(), na_hora) {
+                self.su_ultima = Some(Instant::now());
+                texto = sistema::zonas_root(&su);
+                // 3 falhas seguidas (su negado ou travado): para de pedir ate o vigia reiniciar
+                self.falhas = if texto.is_empty() { self.falhas + 1 } else { 0 };
+                if self.falhas >= 3 {
+                    self.su = None;
+                    evento(sp, "a12m_root_termico", &[("ok", Det::B(false)), ("falhas", Det::N(3.0))]);
+                }
+            }
+        }
+        v.extend(spool::zonas_termicas(&texto));
+        let eu = std::process::id();
+        if let Some((_, cpu, rss)) = leitura::processo(&sistema::ler(&format!("/proc/{eu}/stat"))) {
+            v.push(("a12m.proprio.rss_mb".into(), (rss * 4) as f64 / 1024.0));
+            let agora = Instant::now();
+            if let Some((c0, t0)) = self.cpu_antes {
+                let s = (agora - t0).as_secs_f64().max(1.0);
+                v.push(("a12m.proprio.cpu_pct".into(), cpu.saturating_sub(c0) as f64 / 100.0 / s * 100.0));
+            }
+            self.cpu_antes = Some((cpu, agora));
+        }
+        v
     }
 }
 
@@ -378,6 +507,8 @@ fn parar() -> ExitCode {
     if sinal_term(pid) {
         let _ = fs::remove_file(p.join(ARQ_PID));
         gravar(&p, &format!("{{\"evento\":\"vigia_parado\",\"quando\":{}}}", sistema::js(&agora())));
+        let mut sp = spool::pasta().and_then(|d| spool::Spool::novo(d, spool::TETO_TOTAL));
+        evento(&mut sp, "a12m_vigia_parado", &[]);
         println!("vigia parado (pid {pid})");
         ExitCode::SUCCESS
     } else {

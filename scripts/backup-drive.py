@@ -15,6 +15,17 @@ e sobras do sistema. A chave de login do Google fica em %APPDATA%\\rclone\\rclon
 Parar uma rodada: crie diagnostico\\backup-drive\\PARAR; na proxima vez ela continua de onde parou. Decisoes e medidas: memoria/BACKUP-DRIVE.md.
 Saida: 0 = ok; 1 = rodou com erro; 2 = nao deu para rodar.
 """
+
+# parise-linux: caminhos do PC valem no Windows e no Linux (portar-caminhos-py.py, 30/11/2026)
+def _CAMINHO_PC(*partes):
+    import os as _os
+    _raiz = _os.environ.get("PROJETOS_DIR") or (r"C:\Projetos" if _os.name == "nt" else _os.path.expanduser("~/Projetos"))
+    if partes and partes[0] == "Android Embeeded" and not _os.environ.get("PROJETOS_DIR") and _os.name == "nt":
+        return _os.path.join("C:\\", *partes)
+    if partes and partes[0] == "Projetos":
+        partes = partes[1:]
+    return _os.path.join(_raiz, *partes)
+
 import argparse
 import datetime
 import json
@@ -25,10 +36,13 @@ import sys
 import tempfile
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
-RCLONE = os.environ.get("BACKUP_RCLONE", r"C:\Projetos\ferramentas\rclone\rclone.exe")
+RCLONE = os.environ.get("BACKUP_RCLONE", _CAMINHO_PC('Projetos', 'ferramentas', 'rclone', 'rclone.exe'))
+if os.name != "nt" and "BACKUP_RCLONE" not in os.environ:  # Linux (30/11/2026): rclone do Homebrew, no PATH
+    import shutil as _shutil
+    RCLONE = _shutil.which("rclone") or "/home/linuxbrew/.linuxbrew/bin/rclone"
 REMOTO = os.environ.get("BACKUP_REMOTO", "gdrive:")
 DESTINO = "Backup-PC"
-ORIGENS = [(r"C:\Projetos", "Projetos"), (r"C:\Android Embeeded", "Android Embeeded")]
+ORIGENS = [(_CAMINHO_PC('Projetos'), "Projetos"), (_CAMINHO_PC('Android Embeeded'), "Android Embeeded")]
 TAREFA = "BackupDrive"
 # Nome de arquivo basta aqui: a varredura por conteudo de 03/11 achou segredo so em acesso.json (memoria/BACKUP-DRIVE.md).
 FORA_SEMPRE = [  # sem "/" no comeco: vale em qualquer nivel (regra do rclone); testado de verdade em 03/11
@@ -39,7 +53,14 @@ FORA_SEMPRE = [  # sem "/" no comeco: vale em qualquer nivel (regra do rclone); 
     "~$*", "Thumbs.db", "desktop.ini", "*.tmp", "__pycache__/**",
     "diagnostico/backup-drive/**",  # o registro da propria rodada muda durante a copia: dava "corrupted on transfer" a cada rodada (04/11)
     "diagnostico/pytest-lib/**",  # biblioteca dos testes, sem leitura para o rclone: em 04/11 fez a medida falhar e os jogos nao foram
+    # 30/11/2026: saida de compilacao (refaz com um comando). No Linux a rodada passou de 9 h enviando ordoc/target
+    "target/**", "target-linux/**", "node_modules/**", ".venv/**",
+    "parise-linux/backup-windows/**",  # originais da migracao (configuracoes do Windows): ficam so no PC
+    # 30/11/2026: ferramentas que se baixam de novo (milhares de arquivos miudos travavam a rodada por horas)
+    "ferramentas/android-sdk/**", "ferramentas/llvm-mingw*/**", "ferramentas/llama/**", "ferramentas/openssl-*/**",
 ]
+if os.name != "nt":  # Linux (30/11/2026): o Android Embeeded mora dentro de ~/Projetos e ja vai como origem propria
+    FORA_SEMPRE.append("/Android Embeeded/**")
 JOGOS = ["/Criador De Apps Pedagógicos/arena-console/jogos/**"]  # 149 GB: vao por ultimo, para os projetos nao esperarem por eles
 PROIBIDOS_NO_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "dedupe", "cleanup"}
 

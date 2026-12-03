@@ -100,6 +100,52 @@ pub fn prop(_nome: &str) -> String {
     String::new()
 }
 
+/// Caminho do `su` se o aparelho tiver root (Magisk poe em /system/bin ou /debug_ramdisk). A12M_SEM_SU=1 ignora.
+pub fn su_caminho() -> Option<String> {
+    if std::env::var_os("A12M_SEM_SU").is_some() {
+        return None;
+    }
+    ["/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su"]
+        .iter()
+        .find(|c| std::path::Path::new(c).exists())
+        .map(|c| c.to_string())
+}
+
+/// Zonas termicas pelo root ("tipo miligraus" por linha). So le (cat); ate 5 s, depois desiste e mata o su
+/// (pedido de permissao do Magisk parado nao segura o vigia). Vazio se negar ou falhar.
+#[cfg(unix)]
+pub fn zonas_root(su: &str) -> String {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    const LER: &str = "for z in /sys/class/thermal/thermal_zone*; do echo \"$(cat $z/type) $(cat $z/temp)\"; done 2>/dev/null";
+    let Ok(mut c) = Command::new(su).args(["-c", LER]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+    else {
+        return String::new();
+    };
+    let t0 = Instant::now();
+    loop {
+        match c.try_wait() {
+            Ok(Some(st)) if st.success() => break,
+            Ok(None) if t0.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = c.kill();
+                let _ = c.wait();
+                return String::new();
+            }
+        }
+    }
+    let mut s = String::new();
+    if let Some(mut o) = c.stdout.take() {
+        let _ = o.read_to_string(&mut s);
+    }
+    s
+}
+
+#[cfg(not(unix))]
+pub fn zonas_root(_su: &str) -> String {
+    String::new()
+}
+
 /// Temperaturas pelo `dumpsys thermalservice` (~40 ms no A12; /sys/class/thermal e power_supply sao fechados ao shell).
 #[cfg(target_os = "android")]
 pub fn temperaturas() -> Vec<(String, f64)> {

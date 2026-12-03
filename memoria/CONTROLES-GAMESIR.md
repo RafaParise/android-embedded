@@ -104,3 +104,23 @@ Sem ajuste [Certo: manual]: 10 min sem uso conectado, 3 min tentando reconectar,
 ## Falta testar
 
 Jogo real com os dois controles e o Wi-Fi desligado; fone e dois controles sem o Wi-Fi; os atalhos físicos; o controle no USB-C. Tela escura sem bloquear: `TELA-APAGADA.md`.
+
+## No PC Linux pelo receptor 2.4 GHz (03/12/2026)
+- Os dois receptores, ao ligar, se apresentam primeiro como Xbox 360 (045e:028e). A leitura falha no Linux
+  ("unable to read config index 0 descriptor", -19/-71) e eles voltam como "Zikway HID gamepad" (3537:1041) [Certo: kernel].
+  O guia de Linux do Nova Lite (github.com/demonich/Gamesir-T4-Nova-Lite-Linux-Guide) descreve isso: no Linux o receptor fica sem o modo XInput.
+- Mesmo assim, os jogos do Proton funcionam: a SDL (do sistema e do steamrt4) reconhece o 3537:1041 como controle mapeado, e o Wine
+  cria os dois como XInput, nos índices 0 e 1 (registro `WINEXINPUT\VID_3537&PID_1041&XI_00`) [Certo: teste com joy.cpl no prefixo do NFSU2].
+  O mouse virtual do Sunshine (libvirtualhid, js0) não entra no Wine.
+- Eixos no receptor: Z/RZ = analógico direito, GAS/BRAKE = gatilhos, HAT = direcional; LB/RB = BTN_TL/BTN_TR.
+- O PC não tem Bluetooth (não existe /sys/class/bluetooth). A placa Wi-Fi do PC só transmite em 2,4 GHz enquanto a TV sem fio
+  (Miracast) está ligada. A internet vai pelo cabo.
+- Disco USB 3.0 (JMS578, 5 Gbps) no mesmo controlador dos receptores: o USB 3.0 gera ruído em 2,4 GHz [Certo: white paper da Intel,
+  "USB 3.0 Radio Frequency Interference Impact on 2.4 GHz Wireless Devices", 2012]. Melhoria barata: extensão USB 2.0 de ~1 m levando os
+  dois receptores para a frente da mesa, à vista dos controles, longe do disco USB 3.0 e do receptor Dell.
+- Medir: `controle-coleta coletar 1` (PC) mostra relatórios/s, p99 e buracos > 50 ms. Perfis: `controle-perfil mouse|padrao|desligar`.
+- Coleta v2 (03/12): também testa giroscópio e acelerômetro (gravidade em g, deriva parada, pico girando), touchpad (dedos, área,
+  clique), vibração (forte e fraca, você confirma), luzes, som no controle (DualSense e DS4 pelo cabo), botões extras e resolução em bits.
+  No receptor (modo HID) o Linux não vê vibração, giroscópio nem LEDs nos GameSir. Para testar esses recursos neles: cabo no PC e
+  Menu + View por 2 s até a luz ficar VERMELHA (modo Switch). Aí eles aparecem como Switch Pro (057e:2009, driver hid-nintendo)
+  [Provável: manual oficial; não testado aqui].

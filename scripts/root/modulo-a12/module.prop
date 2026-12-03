@@ -1,0 +1,6 @@
+id=a12-embeeded
+name=A12 Embeeded
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Galaxy A12 (SM-A125M): debloat sem tocar a particao e ajustes com desfazer. Tudo DESLIGADO por padrao (APLICAR=0 em /data/adb/a12-embeeded/ajustes.conf).

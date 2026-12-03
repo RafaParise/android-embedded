@@ -6,6 +6,7 @@
   python scripts/tela-apagada.py apagar | acender | parar | status
   python scripts/tela-apagada.py turbo-ligar | turbo-desligar     Wi-Fi em alto desempenho enquanto a tela estiver em uso (padrao: ligado); medido em memoria/TELA-APAGADA.md
   python scripts/tela-apagada.py observar     fica no PC religando o gesto quando o cabo volta (recolocar o cabo reinicia o adbd e mata o gesto)
+  python scripts/tela-apagada.py gesto-no-app desliga so o gesto antigo (o volume fica com o app Botoes: brilho minimo com imagem)
   python scripts/tela-apagada.py agendar      cria a tarefa TelaGesto, que roda o observar sem janela desde o logon; 'parar' desliga o gesto e a tarefa respeita
 
 NO CELULAR, sem PC: VOLUME PARA BAIXO 3 VEZES escurece.
@@ -36,6 +37,7 @@ HISTORICO = f"{DIR}/tela-vigia.historico"
 PARADO = f"{DIR}/tela-vigia.parado"
 PID_TURBO = f"{DIR}/tela-turbo.pid"
 SEM_TURBO = f"{DIR}/tela-vigia.sem-turbo"
+GESTO_NO_APP = f"{DIR}/tela-vigia.gesto-no-app"  # 29/11: o volume ficou com o app Botoes (brilho minimo com imagem)
 PROCESSO_TURBO = "ps -A -o PID,ARGS | grep '[T]ela wifi-turbo' | awk '{print $1}'"
 TAREFA = "TelaGesto"
 PROCESSO_ESCURO = "ps -A -o PID,ARGS | grep '[T]ela escuro' | awk '{print $1}'"
@@ -116,7 +118,7 @@ def iniciar(nos=None):
     envia()
     if vigia_vivo():
         para_vigia()
-    shell(f"rm -f {PARADO}; setsid nohup sh {args_do_vigia('vigiar', nos)} >/dev/null 2>&1 </dev/null &")
+    shell(f"rm -f {PARADO} {GESTO_NO_APP}; setsid nohup sh {args_do_vigia('vigiar', nos)} >/dev/null 2>&1 </dev/null &")
     time.sleep(2)
     if not vigia_vivo():
         raise Erro("o vigia nao ficou de pe")
@@ -206,6 +208,17 @@ def parar():
     return r
 
 
+def gesto_no_app():
+    """29/11/2026: o volume para baixo passou para o app Botoes (1 toque = brilho minimo COM imagem: prints, adb e gravacao
+    seguem). Desliga so o gesto antigo (3 toques = camada preta, que apagava os prints); o Wi-Fi turbo continua."""
+    shell(f"touch {PARADO} {GESTO_NO_APP}")
+    para_vigia()
+    if escuro_agora():
+        acender(silencioso=True)
+    print("Gesto antigo desligado; o volume agora e do app Botoes. Wi-Fi turbo:", "ligado" if turbo_vivo() else "desligado")
+    return 0
+
+
 def observa_uma_vez():
     """Celular no adb e sem gesto: religa, e devolve o brilho caso o escuro tenha morrido junto. Fora do adb, nada a fazer."""
     if adb("get-state").stdout.strip() != "device":
@@ -215,6 +228,8 @@ def observa_uma_vez():
             liga_turbo()  # Wi-Fi e microfone podem morrer sozinhos, com o gesto de pe; liga_turbo respeita quem desligou
         return False
     if shell(f"[ -f {PARADO} ] && echo sim").strip() == "sim":
+        if shell(f"[ -f {GESTO_NO_APP} ] && echo sim").strip() == "sim" and not turbo_vivo():
+            liga_turbo()  # gesto com o app Botoes: o Wi-Fi turbo segue (respeita o turbo-desligar)
         return False
     if not escuro_agora():
         shell(f"CLASSPATH={DEX} app_process / Tela luz volta; rmdir {TRAVA} 2>/dev/null")
@@ -283,12 +298,12 @@ def status():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Escurece a tela do A12 sem bloquear")
-    ap.add_argument("modo", nargs="?", default="alternar", choices=["alternar", "iniciar", "apagar", "acender", "parar", "status", "observar", "agendar", "turbo-ligar", "turbo-desligar"])
+    ap.add_argument("modo", nargs="?", default="alternar", choices=["alternar", "iniciar", "apagar", "acender", "parar", "status", "observar", "agendar", "turbo-ligar", "turbo-desligar", "gesto-no-app"])
     a = ap.parse_args(argv)
     try:
         if a.modo == "alternar":
             return acender() if escuro_agora() else apagar()
-        return {"iniciar": iniciar, "apagar": apagar, "acender": acender, "parar": parar, "status": status, "observar": observar, "agendar": agendar, "turbo-ligar": turbo_ligar, "turbo-desligar": turbo_desligar}[a.modo]()
+        return {"iniciar": iniciar, "apagar": apagar, "acender": acender, "parar": parar, "status": status, "observar": observar, "agendar": agendar, "turbo-ligar": turbo_ligar, "turbo-desligar": turbo_desligar, "gesto-no-app": gesto_no_app}[a.modo]()
     except Erro as e:
         print("NAO FEITO:", e)
         return 2

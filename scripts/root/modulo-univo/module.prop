@@ -1,0 +1,6 @@
+id=univo-sistema
+name=Univo no sistema
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=O Univo sobe com o Android: vigia nativo a12m e tempo de uso de cada app no banco offline. So nomes de pacote e numeros.

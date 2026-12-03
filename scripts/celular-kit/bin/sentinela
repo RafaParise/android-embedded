@@ -14,7 +14,14 @@ REG="$BASE/registro"
 AMOSTRAS="/sdcard/univo-sync/telemetria/amostras.jsonl"
 mkdir -p "$BASE"
 
-vivo() { [ -f "$PID" ] && kill -0 "$(cat "$PID" 2>/dev/null)" 2>/dev/null; }
+# 03/12/2026: uma copia subida sem o arquivo de pid (a mao, pelo adb) e a do Termux:Boot rodaram juntas a noite toda.
+# Sem pid valido, procura o programa pela linha de comando e adota a copia viva.
+vivo() {
+  [ -f "$PID" ] && kill -0 "$(cat "$PID" 2>/dev/null)" 2>/dev/null && return 0
+  local p
+  p=$(pgrep -f "$PROGRAMA --intervalo" 2>/dev/null | head -n 1)
+  [ -n "$p" ] && echo "$p" > "$PID"
+}
 
 case "${1:-estado}" in
   ligar)

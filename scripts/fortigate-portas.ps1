@@ -27,13 +27,13 @@
 param([switch]$Desfazer, [switch]$Conferir, [switch]$Simular, [string]$Usuario = '')
 $ErrorActionPreference = 'Stop'
 
-$plink = 'C:\Program Files\PuTTY\plink.exe'
+$plink = if ($IsLinux -or $IsMacOS) { (Get-Command plink -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source } else { 'C:\Program Files\PuTTY\plink.exe' }  # Linux (30/11/2026): plink do Homebrew (brew install putty)
 $fortigate = '10.0.20.1'
 # a mesma chave conferida em 19/11 (fortigate-wol.ps1): se mudar, o plink recusa (protege de impostor)
 $chaveFortigate = 'SHA256:9PVngalCAzkLJizSAK6etikhRb/08co/L6lkfOvf5y8'
 $pasta = Join-Path $PSScriptRoot '..\diagnostico'
 $log = Join-Path $pasta ('fortigate-portas-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-if (-not $Simular -and -not (Test-Path $plink)) { throw 'PuTTY/plink nao encontrado em C:\Program Files\PuTTY.' }
+if (-not $Simular -and -not ($plink -and (Test-Path $plink))) { throw 'PuTTY/plink nao encontrado em C:\Program Files\PuTTY.' }
 
 # --- as regras: nome (vai em "comments", o FortiOS 5.4 nao aceita "set name"), origem, destino, enderecos, servico
 $regras = @(

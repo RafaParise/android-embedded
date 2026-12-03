@@ -13,7 +13,7 @@ $guarda = Join-Path $raiz 'diagnostico\pc-baixa-latencia.json'
 
 # (nome na placa Intel AX210 em portugues, valor de baixa latencia, por que)
 $wifi = @(
-    @('União de pacote', 'Desabilitado', 'junta pacotes para economizar e entrega atrasado'),
+    @('Uniao de pacote', 'Desabilitado', 'junta pacotes para economizar e entrega atrasado'),
     @('MIMO - Modo de Economia de Energia', 'Sem SMPS', 'antenas sem cochilo entre pacotes'),
     @('Agressividade de roaming', '1. Mais baixo', 'menos buscas por outro ponto de acesso no meio da transmissao'),
     @('Suporte para U-APSD', 'Desabilitado', 'sem modo de economia de energia por pacote')

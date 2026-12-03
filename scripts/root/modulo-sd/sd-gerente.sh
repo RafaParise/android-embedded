@@ -1,0 +1,193 @@
+#!/system/bin/sh
+# sd-gerente.sh - Gerente do cartao (modulo Magisk a12-sd), Rafael 03/12/2026. Desenho: memoria/SD-GERENTE.md
+# Leva para o cartao PORTATIL os arquivos que ja esfriaram (fotos, videos, musica, downloads) e deixa na interna tudo o que
+# executa (apps, dados de app, Termux: nunca entram na lista). Cada arquivo: copia -> sync -> descarta o cache -> md5 dos dois
+# lados -> so entao apaga a origem e anota no diario. Qualquer falha = o arquivo fica onde estava.
+#   sd-gerente.sh ciclo      uma passada (respeita o modo: "simular" so anota o que faria; "ligado" leva de verdade)
+#   sd-gerente.sh simular    uma passada SO anotando, qualquer que seja o modo
+#   sd-gerente.sh estado     modo, cartao, uso da interna e do cartao, ultimo ciclo
+#   sd-gerente.sh desfazer [AAAA-MM-DD]   traz de volta (pelo diario) o que foi levado desde a data (padrao: tudo)
+#   sd-gerente.sh laco       o que o service.sh roda: espera o boot assentar, um ciclo e depois a cada 6 h
+# Variaveis (testes): SD_INTERNA SD_CARTAO SD_DADOS SD_CACHE SD_BATERIA SD_AGORA SD_USO_INTERNA SD_USO_CARTAO SD_TELA_APAGADA
+# Desfazer o modulo: Magisk > Modulos > a12-sd > remover (os arquivos no cartao continuam la, comuns).
+
+INTERNA=${SD_INTERNA:-/storage/emulated/0}
+DADOS=${SD_DADOS:-/data/adb/a12-sd}
+CACHE=${SD_CACHE:-/proc/sys/vm/drop_caches}
+BAT=${SD_BATERIA:-/sys/class/power_supply/battery}
+DIARIO=$DADOS/diario.tsv
+LOG=$DADOS/log
+MAX_BYTES=${SD_MAX_BYTES:-4294967296}   # 4 GB por ciclo
+MAX_ARQ=${SD_MAX_ARQ:-2000}
+mkdir -p "$DADOS"
+
+agora() { [ -n "${SD_AGORA:-}" ] && echo "$SD_AGORA" || date +%s; }
+data_txt() { date '+%F %T'; }
+anota() {
+  [ -f "$LOG" ] && [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 524288 ] && mv -f "$LOG" "$LOG.1"
+  echo "$(data_txt) $*" >> "$LOG"
+}
+modo() { m=$(cat "$DADOS/modo" 2>/dev/null); [ "$m" = ligado ] && echo ligado || echo simular; }
+
+cartao() { # /storage/XXXX-XXXX do primeiro cartao portatil montado (ou SD_CARTAO)
+  [ -n "${SD_CARTAO:-}" ] && { echo "$SD_CARTAO"; return; }
+  u=$(grep -o '/mnt/media_rw/[0-9A-F]\{4\}-[0-9A-F]\{4\}' /proc/mounts 2>/dev/null | head -1)
+  [ -n "$u" ] && echo "/storage/${u##*/}"
+}
+uso() { # $1 = pasta -> % usado (inteiro)
+  df -P "$1" 2>/dev/null | awk 'NR==2 {sub("%","",$5); print $5+0}'
+}
+uso_interna() { [ -n "${SD_USO_INTERNA:-}" ] && echo "$SD_USO_INTERNA" || uso "$INTERNA"; }
+uso_cartao() { [ -n "${SD_USO_CARTAO:-}" ] && echo "$SD_USO_CARTAO" || uso "$1"; }
+
+carregando() { s=$(cat "$BAT/status" 2>/dev/null); [ "$s" = Charging ] || [ "$s" = Full ]; }
+temperatura() { t=$(cat "$BAT/temp" 2>/dev/null || echo 0); echo $((t / 10)); }
+tela_apagada() {
+  [ -n "${SD_TELA_APAGADA:-}" ] && { [ "$SD_TELA_APAGADA" = 1 ]; return; }
+  dumpsys power 2>/dev/null | grep -q 'mWakefulness=Asleep\|mWakefulness=Dozing'
+}
+
+pode_rodar() { # motivo de NAO rodar (vazio = pode)
+  c=$(cartao)
+  [ -n "$c" ] && [ -d "$c" ] || { echo "cartao nao montado"; return; }
+  t="$c/.sd-gerente-teste"
+  { echo ok > "$t" && rm -f "$t"; } 2>/dev/null || { echo "cartao sem gravacao"; return; }
+  carregando || { echo "nao esta carregando"; return; }
+  [ "$(temperatura)" -lt 40 ] || { echo "bateria quente ($(temperatura) C)"; return; }
+  tela_apagada || { echo "tela acesa (em uso)"; return; }
+  [ "$(uso_cartao "$c")" -lt 95 ] || { echo "cartao acima de 95%"; return; }
+}
+
+regras() { # pasta_interna|pasta_cartao|idade_dias (arquivo regras.conf vence o padrao)
+  if [ -s "$DADOS/regras.conf" ]; then grep -v '^[[:space:]]*#' "$DADOS/regras.conf" | grep '|'; return; fi
+  printf '%s\n' "DCIM/Camera|DCIM/Camera|30" "DCIM/Screenshots|DCIM/Screenshots|30" "Movies|Movies|7" "Music|Music|7" \
+    "Recordings|Recordings|7" "Pictures|Pictures|7" "Download|Download|14"
+}
+idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo
+  u=$(uso_interna)
+  if [ "$u" -ge 85 ]; then echo 3
+  elif [ "$u" -ge 70 ]; then echo $(( ($1 + 1) / 2 ))
+  else echo "$1"; fi
+}
+
+md5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+descarta_cache() { sync; echo 3 > "$CACHE" 2>/dev/null; }
+livre_nome() { # destino ocupado por OUTRO conteudo -> nome-sd2.ext, nome-sd3.ext...
+  d=$1; n=2; base=${d%.*}; ext=${d##*.}; [ "$base" = "$d" ] && ext="" || ext=".$ext"
+  while [ -e "$base-sd$n$ext" ]; do n=$((n + 1)); done
+  echo "$base-sd$n$ext"
+}
+
+leva() { # $1 origem $2 destino -> 0 levado | 1 ficou (motivo no log)
+  o=$1; d=$2; mkdir -p "${d%/*}" || { anota "FICOU (pasta) $o"; return 1; }
+  t0=$(stat -c '%s %Y' "$o" 2>/dev/null) || return 1
+  if [ -e "$d" ]; then
+    descarta_cache
+    if [ "$(md5 "$o")" = "$(md5 "$d")" ]; then
+      rm -f "$o" && printf '%s\t%s\t%s\t%s\t%s\tja_estava\n' "$(data_txt)" "$o" "$d" "${t0% *}" "$(md5 "$d")" >> "$DIARIO"
+      return 0
+    fi
+    d=$(livre_nome "$d")
+  fi
+  p="$d.sdparcial"
+  cp "$o" "$p" 2>/dev/null || { rm -f "$p"; anota "FICOU (copia falhou) $o"; return 1; }
+  descarta_cache
+  mo=$(md5 "$o"); mp=$(md5 "$p"); t1=$(stat -c '%s %Y' "$o" 2>/dev/null)
+  if [ -z "$mo" ] || [ "$mo" != "$mp" ] || [ "$t0" != "$t1" ] || [ "$(stat -c %s "$p")" != "${t0% *}" ]; then
+    rm -f "$p"; anota "FICOU (conferencia: md5 ou tamanho diferente, ou o arquivo mudou) $o"; return 1
+  fi
+  mv "$p" "$d" && touch -r "$o" "$d" 2>/dev/null
+  rm -f "$o" || { anota "AVISO: copiado e conferido, mas nao apaguei a origem $o"; return 1; }
+  printf '%s\t%s\t%s\t%s\t%s\tmovido\n' "$(data_txt)" "$o" "$d" "${t0% *}" "$mo" >> "$DIARIO"
+  return 0
+}
+
+passada() { # $1 = 1 leva de verdade | 0 so anota
+  real=$1; c=$(cartao); lista=$DADOS/lista.$$; n=0; b=0; f=0
+  [ -n "$c" ] || { echo "0 0 0"; return; }
+  agora_s=$(agora)
+  regras > "$DADOS/regras.$$"
+  while IFS='|' read -r de para idade; do
+    [ -d "$INTERNA/$de" ] || continue
+    id=$(idade_ajustada "$idade"); limite=$((agora_s - id * 86400))
+    find "$INTERNA/$de" -type f ! -name '.*' ! -name '*.sdparcial' ! -name '*.tmp' ! -name '*.part' ! -name '*.crdownload' 2>/dev/null > "$lista"
+    while IFS= read -r o; do
+      case "$o" in */.*) continue ;; esac   # pasta escondida (.thumbnails, .trashed...)
+      m=$(stat -c %Y "$o" 2>/dev/null) || continue
+      [ "$m" -le "$limite" ] || continue
+      [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$MAX_BYTES" ] || break 2
+      s=$(stat -c %s "$o"); rel=${o#"$INTERNA/$de"}; d="$c/$para$rel"
+      if [ "$real" = 1 ]; then
+        carregando || { anota "parou no meio: tirou da carga"; break 2; }
+        if leva "$o" "$d"; then n=$((n + 1)); b=$((b + s)); else f=$((f + 1)); fi
+      else
+        echo "levaria: $o -> $d ($s bytes, regra $de: $id dias)" >> "$DADOS/simulacao"; n=$((n + 1)); b=$((b + s))
+      fi
+    done < "$lista"
+  done < "$DADOS/regras.$$"
+  rm -f "$lista" "$DADOS/regras.$$"
+  echo "$n $b $f"
+}
+
+ciclo() { # $1 = forca simular (1)
+  mkdir "$DADOS/trava" 2>/dev/null || { echo "outro ciclo esta rodando"; return 3; }
+  trap 'rmdir "$DADOS/trava" 2>/dev/null' EXIT INT TERM
+  if [ "${1:-0}" = 1 ] || [ "$(modo)" = simular ]; then
+    : > "$DADOS/simulacao"
+    # shellcheck disable=SC2046 # passada devolve tres numeros: separar e de proposito
+    set -- $(passada 0)
+    [ -n "$(cartao)" ] || set -- 0 0 0
+    r="$(data_txt) SIMULACAO$([ -n "$(cartao)" ] || echo " (cartao NAO montado)"): levaria $1 arquivo(s), $(( $2 / 1048576 )) MB (lista: $DADOS/simulacao)"
+  else
+    motivo=$(pode_rodar)
+    if [ -n "$motivo" ]; then r="$(data_txt) nao rodou: $motivo"
+    else
+      # shellcheck disable=SC2046
+      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1048576 )) MB para o cartao; ficaram $3 (ver log)"; fi
+  fi
+  echo "$r" > "$DADOS/ultimo"; anota "$r"; echo "$r"
+  rmdir "$DADOS/trava" 2>/dev/null; trap - EXIT INT TERM
+}
+
+desfazer() { # $1 = AAAA-MM-DD (opcional)
+  desde=${1:-0000-00-00}; ok=0; falha=0
+  [ -f "$DIARIO" ] || { echo "nada a desfazer (sem diario)"; return 0; }
+  cp "$DIARIO" "$DADOS/diario.$$"
+  while IFS="$(printf '\t')" read -r quando o d bytes soma st; do
+    q=$(echo "${quando%% *}" | tr -d -); case "$q" in *[!0-9]*|"") continue ;; esac
+    [ "$q" -lt "$(echo "$desde" | tr -d -)" ] && continue
+    case "$st" in movido|ja_estava) ;; *) continue ;; esac
+    [ -e "$o" ] && continue
+    [ -f "$d" ] || { echo "FALTA no cartao: $d"; falha=$((falha + 1)); continue; }
+    mkdir -p "${o%/*}"; cp "$d" "$o.sdparcial" || { falha=$((falha + 1)); continue; }
+    descarta_cache
+    if [ "$(md5 "$o.sdparcial")" = "$soma" ]; then
+      mv "$o.sdparcial" "$o" && touch -r "$d" "$o"
+      [ "$st" = movido ] && rm -f "$d"   # "ja_estava": o arquivo ja existia no cartao antes, fica la
+      printf '%s\t%s\t%s\t%s\t%s\tdesfeito\n' "$(data_txt)" "$o" "$d" "$bytes" "$soma" >> "$DIARIO"; ok=$((ok + 1))
+    else rm -f "$o.sdparcial"; echo "md5 diferente, nao trouxe: $d"; falha=$((falha + 1)); fi
+  done < "$DADOS/diario.$$"
+  rm -f "$DADOS/diario.$$"
+  echo "desfeito: $ok arquivo(s) de volta; $falha falha(s)"; anota "desfazer desde $desde: $ok ok, $falha falha(s)"
+}
+
+estado() {
+  c=$(cartao)
+  echo "modo: $(modo)   cartao: ${c:-NAO MONTADO}"
+  echo "interna: $(uso_interna)% usada   cartao: $([ -n "$c" ] && uso_cartao "$c")% usado"
+  echo "ultimo ciclo: $(cat "$DADOS/ultimo" 2>/dev/null || echo nenhum)"
+  echo "agora poderia rodar: $(m=$(pode_rodar); [ -z "$m" ] && echo sim || echo "nao ($m)")"
+  [ -f "$DIARIO" ] && echo "diario: $(grep -c 'movido$' "$DIARIO") levados, $(grep -c 'desfeito$' "$DIARIO") desfeitos"
+}
+
+case "${1:-estado}" in
+  ciclo) ciclo 0 ;;
+  simular) ciclo 1 ;;
+  estado) estado ;;
+  desfazer) desfazer "${2:-}" ;;
+  laco)
+    until [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ]; do sleep 10; done
+    sleep "${SD_ESPERA_BOOT:-600}"
+    while true; do ciclo 0 >/dev/null 2>&1; sleep "${SD_INTERVALO:-21600}"; done ;;
+  *) sed -n '2,13p' "$0"; exit 2 ;;
+esac

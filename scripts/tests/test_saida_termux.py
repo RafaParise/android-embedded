@@ -72,7 +72,8 @@ class Ambiente:
         self.log.write_text("")
         falsos = (("curl", FALSO_CURL), ("am", FALSO_AM),
                   # o hotspot e lido pelo python3 (getifaddrs); aqui ele so responde pelo arquivo "hotspot" do mundo falso
-                  ("python3", '#!/bin/bash\necho python3 >> "$FAKE_LOG"\n[ -e "$FAKE_ESTADO/hotspot" ]\n'),
+                  # o Wi-Fi da escola (25/11) tambem e lido pelo python3 ("python3 - escola"); aqui pelo arquivo "escola"
+                  ("python3", '#!/bin/bash\necho "python3 $*" >> "$FAKE_LOG"\ncase "$*" in *escola*) [ -e "$FAKE_ESTADO/escola" ] ;; *casa*) [ -e "$FAKE_ESTADO/casa" ] ;; *outravpn*) [ -e "$FAKE_ESTADO/outravpn" ] ;; *usb*) [ -e "$FAKE_ESTADO/usb" ] ;; *) [ -e "$FAKE_ESTADO/hotspot" ] ;; esac\n'),
                   ("termux-wake-lock", '#!/bin/bash\necho wake-lock >> "$FAKE_LOG"\n'),
                   ("termux-wake-unlock", '#!/bin/bash\necho wake-unlock >> "$FAKE_LOG"\n'))
         for nome, texto in falsos:
@@ -85,9 +86,10 @@ class Ambiente:
         self.mundo(wifi=True, pc=True)
 
     def mundo(self, wifi=None, pc=None, exit_on=None, exit_quebrada=None, sem_internet=None, portal=None, am_falha=None, rc_pc=None,
-              hotspot=None):
+              hotspot=None, escola=None, usb=None, casa=None, outravpn=None):
         for nome, v in (("wifi_up", wifi), ("pc_up", pc), ("exit_on", exit_on), ("exit_quebrada", exit_quebrada),
-                        ("sem_internet", sem_internet), ("portal", portal), ("am_falha", am_falha), ("hotspot", hotspot)):
+                        ("sem_internet", sem_internet), ("portal", portal), ("am_falha", am_falha), ("hotspot", hotspot),
+                        ("escola", escola), ("usb", usb), ("casa", casa), ("outravpn", outravpn)):
             if v is None:
                 continue
             f = self.estado / nome
@@ -727,3 +729,144 @@ def test_trocar_de_pausar_para_manter_religa_pelo_caminho_normal(amb):
 
 def test_hotspot_uso_errado(amb):
     assert amb.roda("hotspot", "talvez")[0] == 2
+
+
+# ---- Wi-Fi da escola (25/11): passar pelo PC furaria o filtro da SEDUC (regra do Rafael); la a saida PAUSA sozinha e volta fora dele
+
+def test_wifi_da_escola_pausa_a_saida_e_fora_dele_religa(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, escola=True)
+    amb.ciclos(1)
+    assert amb.am()[-1] == ("", "true") and amb.arq("escola") is not None
+    assert "escola" in amb.roda("log")[1].lower()
+    amb.ciclos(2)  # enquanto segue no Wi-Fi da escola, nada de novo
+    assert len(amb.am()) == 1
+    amb.mundo(escola=False)
+    amb.ciclos(2 + 1)  # OKS=2 testes com o PC respondendo e religa
+    assert amb.am()[-1] == ("rafaparise", "true")
+    assert amb.arq("escola") is None and amb.arq("suspensa") is None
+
+
+def test_wifi_da_escola_nunca_religa_mesmo_com_o_pc_respondendo(amb):
+    amb.pede()
+    amb.suspende()
+    amb.mundo(escola=True, pc=True)
+    amb.ciclos(4)
+    assert all(nome == "" for nome, _ in amb.am())
+
+
+def test_wifi_da_escola_vale_mesmo_com_o_hotspot_no_padrao(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, hotspot=True, escola=True)
+    amb.ciclos(1)
+    assert amb.am() == [("", "true")]
+
+
+def test_ligar_no_wifi_da_escola_fica_pausada(amb):
+    amb.mundo(escola=True)
+    rc, out = amb.roda("ligar")
+    assert rc == 0 and "escola" in out.lower()
+    assert amb.arq("desejada") == "true" and amb.arq("escola") is not None
+    assert all(nome == "" for nome, _ in amb.am())
+
+
+def test_status_mostra_a_pausa_da_escola_e_desligar_limpa(amb):
+    amb.pede()
+    amb.mundo(escola=True)
+    amb.ciclos(1)
+    assert "escola" in amb.roda("status")[1].lower()
+    assert amb.roda("desligar")[0] == 0
+    assert amb.arq("escola") is None
+
+
+def test_sem_termux_job_scheduler_a_autocura_nao_atrapalha(amb):
+    rc, out = amb.roda("ligar")
+    assert rc == 0 and amb.arq("autocura.sh") is None
+
+
+# ---- USB tethering (25/11): o PC na internet do celular + saida pelo PC = circulo celular -> PC -> celular; la a saida PAUSA
+
+def test_usb_tethering_pausa_a_saida_e_desligado_religa(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, usb=True)
+    amb.ciclos(1)
+    assert amb.am()[-1] == ("", "true") and amb.arq("usb") is not None
+    assert "usb" in amb.roda("status")[1].lower()
+    amb.ciclos(2)
+    assert len(amb.am()) == 1
+    amb.mundo(usb=False)
+    amb.ciclos(2 + 1)
+    assert amb.am()[-1] == ("rafaparise", "true")
+    assert amb.arq("usb") is None and amb.arq("suspensa") is None
+
+
+# ---- em casa e outra VPN (29/11): no cabo/DMZ ou Wi-Fi de casa a saida pelo PC so atrapalhava (banco, login da Sala do Futuro);
+#      com a VPN da Sala do Futuro ligada, o guarda nao mexe na Tailscale (o Android so deixa uma VPN por vez)
+
+def test_em_casa_por_padrao_a_saida_continua(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, casa=True)
+    amb.ciclos(3)
+    assert amb.am() == [] and amb.arq("casa") is None
+
+
+def test_em_casa_pausa_a_saida_quando_escolhido_e_fora_dela_religa(amb):
+    amb.pede()
+    assert amb.roda("casa", "pausar")[0] == 0
+    amb.mundo(exit_on=True, casa=True)
+    amb.ciclos(1)
+    assert amb.am()[-1] == ("", "true") and amb.arq("casa") is not None
+    assert "casa" in amb.roda("log")[1].lower()
+    amb.ciclos(2)
+    assert len(amb.am()) == 1
+    amb.mundo(casa=False)
+    amb.ciclos(2 + 1)
+    assert amb.am()[-1] == ("rafaparise", "true")
+    assert amb.arq("casa") is None
+
+
+def test_outra_vpn_o_guarda_nao_manda_nada_para_a_tailscale(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, outravpn=True, pc=False)
+    amb.ciclos(4)
+    assert amb.am() == []
+    assert amb.arq("outravpn") is not None
+    amb.mundo(outravpn=False, pc=True)
+    amb.ciclos(1)
+    assert amb.arq("outravpn") is None
+
+
+def test_desligar_limpa_casa_e_outra_vpn(amb):
+    amb.pede()
+    assert amb.roda("casa", "pausar")[0] == 0
+    amb.mundo(exit_on=True, casa=True)
+    amb.ciclos(1)
+    assert amb.arq("casa") is not None
+    amb.roda("desligar")
+    assert amb.arq("casa") is None and amb.arq("outravpn") is None
+
+
+def test_outra_vpn_saiu_a_saida_segue_sem_virar_suspensa(amb):
+    amb.pede()
+    amb.mundo(exit_on=True, outravpn=True)
+    amb.ciclos(2)
+    amb.mundo(outravpn=False)
+    amb.ciclos(1)
+    assert amb.arq("outravpn") is None and amb.arq("suspensa") is None
+    assert amb.am() == []
+
+
+# ---- escola manter (02/12/2026): o Rafael escolheu por escrito manter a saida no Wi-Fi da escola para o PROPRIO celular
+
+def test_escola_manter_nao_pausa_e_pausar_volta_ao_padrao(amb):
+    amb.pede()
+    assert "PAUSA" in amb.roda("escola", "status")[1]
+    assert amb.roda("escola", "manter")[0] == 0
+    assert "CONTINUA" in amb.roda("escola", "status")[1]
+    amb.mundo(exit_on=True, escola=True)
+    amb.ciclos(3)
+    assert amb.am() == [] and amb.arq("escola") is None
+    assert amb.roda("escola", "pausar")[0] == 0
+    amb.ciclos(1)
+    assert amb.am()[-1] == ("", "true") and amb.arq("escola") is not None
+    assert amb.roda("escola", "xyz")[0] == 2

@@ -73,9 +73,10 @@ CMD = {
     "df": "df -k /data",
     "mortes": "logcat -b events -d | grep am_kill",
     "alarmes": "dumpsys alarm | grep wakeups",
-    "wakelocks": "dumpsys power | grep 'Wake Locks: size='",
+    "wakelocks": "dumpsys power | grep -e 'Wake Locks: size=' -e PARTIAL_WAKE_LOCK",
     "wifi": "cmd wifi status",
     "versoes": "pm list packages --show-versioncode",
+    "cpu_termux": "ps -A -o %CPU,TIME,USER,ARGS",
 }
 
 
@@ -210,6 +211,50 @@ def parse_alarmes(texto):
 def parse_wakelocks(texto):
     m = re.search(r"Wake Locks: size=(\d+)", texto)
     return int(m.group(1)) if m else None
+
+
+def parse_wakelocks_longos(texto):
+    """[(minutos, etiqueta, uid de quem pediu)] dos wake locks parciais seguros agora. O uid vem do WorkSource quando ha
+    (o AudioMix e do audioserver, 1041, mas quem toca e o app do WorkSource)."""
+    longos = []
+    for m in re.finditer(r"PARTIAL_WAKE_LOCK\s+'([^']*)' ACQ=-((?:\d+d)?(?:\d+h)?(?:\d+m)?(?:\d+s)?)\S*.*?\(uid=(\d+)(?: ws=WorkSource\{(\d+))?", texto):
+        tempo = m.group(2)
+        mins = sum(int(n) * {"d": 1440, "h": 60, "m": 1, "s": 0}[u] for n, u in re.findall(r"(\d+)([dhms])", tempo))
+        longos.append((mins, m.group(1), m.group(4) or m.group(3)))
+    return longos
+
+
+LIM_WAKELOCK_MIN = 60  # wake lock parcial seguro ha 1 h ou mais = o aparelho nao dorme (03/12: AudioMix 6 h, -16%/h)
+
+
+def _minutos_ps(tempo):
+    """TIME do ps do toybox: [D-]HH:MM:SS -> minutos inteiros."""
+    dias, _, hms = tempo.rpartition("-")
+    h, m, _s = (int(x) for x in hms.split(":"))
+    return (int(dias) if dias else 0) * 1440 + h * 60 + m
+
+
+LIM_CPU_TERMUX_PCT, LIM_CPU_TERMUX_MIN = 3.0, 5  # media da vida >= 3% e >= 5 min de CPU = laco sem pausa
+
+
+def parse_cpu_termux(texto):
+    """[(% medio da vida, minutos de CPU, comando)] dos processos do usuario do Termux que gastam CPU sem parar.
+    O usuario do Termux e o dono do processo `com.termux` (o uid muda se o app for reinstalado)."""
+    linhas = []
+    for l in (texto or "").splitlines():
+        x = l.split(None, 3)
+        if len(x) == 4 and re.fullmatch(r"[\d.]+", x[0]) and re.fullmatch(r"(\d+-)?\d+:\d+:\d+", x[1]):
+            linhas.append((float(x[0]), _minutos_ps(x[1]), x[2], x[3].strip()))
+    dono = next((u for _p, _m, u, a in linhas if a == "com.termux"), None)
+    return [(p, m, a) for p, m, u, a in linhas
+            if u == dono and p >= LIM_CPU_TERMUX_PCT and m >= LIM_CPU_TERMUX_MIN]
+
+
+def av_cpu_termux(achados):
+    if not achados:
+        return OK, "Termux: nenhum processo gastando CPU sem parar"
+    txt = ", ".join(f"{a[:60]} ({p:.0f}% da vida, {m} min)" for p, m, a in sorted(achados, reverse=True)[:3])
+    return AT, f"Termux com processo girando (gasta bateria; reinicie-o): {txt}"
 
 
 def parse_wifi(texto):
@@ -382,10 +427,15 @@ def av_mortes(mortes):
     return OK, base
 
 
-def av_acorda(alarmes, wakelocks):
+def av_acorda(alarmes, wakelocks, longos=()):
     topo = ", ".join(f"{p} {w}" for w, p in alarmes[:3]) or "sem dados"
     wl = "?" if wakelocks is None else str(wakelocks)
-    return OK, f"Acordam a CPU (alarmes com wakeup, no minimo): {topo}; wake locks segurados agora: {wl}"
+    base = f"Acordam a CPU (alarmes com wakeup, no minimo): {topo}; wake locks segurados agora: {wl}"
+    presos = [x for x in longos if x[0] >= LIM_WAKELOCK_MIN]
+    if presos:
+        txt = ", ".join(f"'{e}' do uid {u} ha {m // 60} h {m % 60} min" for m, e, u in sorted(presos, reverse=True)[:3])
+        return AT, f"{base}; PRESO (o aparelho nao dorme): {txt}"
+    return OK, base
 
 
 def av_wifi(w):
@@ -490,13 +540,16 @@ def main(argv=None):
     df = parse_df(sh(CMD["df"]))
     mortes = parse_mortes(sh(CMD["mortes"]), agora)
     alarmes = parse_alarmes(sh(CMD["alarmes"]))
-    wakelocks = parse_wakelocks(sh(CMD["wakelocks"]))
+    texto_wl = sh(CMD["wakelocks"])
+    wakelocks, wl_longos = parse_wakelocks(texto_wl), parse_wakelocks_longos(texto_wl)
     wifi = parse_wifi(sh(CMD["wifi"]))
+    cpu_termux = parse_cpu_termux(sh(CMD["cpu_termux"]))
 
     caminho = arquivo_historico()
     anterior = ler_anterior(caminho)
     linhas = [av_bateria(bat), av_termica(termica), av_memoria(meminfo, zram), av_pressao(psi), av_pesados(pss),
-              av_espaco(df, anterior), av_mortes(mortes), av_acorda(alarmes, wakelocks), av_wifi(wifi)]
+              av_espaco(df, anterior), av_mortes(mortes), av_acorda(alarmes, wakelocks, wl_longos), av_wifi(wifi),
+              av_cpu_termux(cpu_termux)]
     if args.online:
         build = build_instalado(sh(CMD["build"]))
         ultimo, estados = consulta_online(sh(CMD["csc"]), modelo, parse_versoes(sh(CMD["versoes"], timeout=120)))

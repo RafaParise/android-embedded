@@ -239,7 +239,13 @@ mkdir -p ~/bin && cat > ~/bin/ia <<'FIM_DO_IA'
 # O que o ia liga, ele desliga ao sair (IA_MANTER=1 deixa ligado). Variaveis: IA_PC_IP, IA_PROJETO, IA_MODELO_LOCAL, IA_QWEN_MODELO, IA_CONECTA (segundos para conectar ao PC; padrao 8), IA_GW_PORTA e IA_GW_MB (reserva: porta e limite de memoria do OmniRoute do celular).
 
 PC_IP="${IA_PC_IP:-100.64.0.1}"
-PONTE="${PONTE_URL:-http://$PC_IP:20130}"   # ponte do PC: projeto ao vivo, skills e caixa de recados (mesma variavel do comando caixa)
+PONTE_TAILSCALE="http://$PC_IP:20130"
+ponte_url() { # 29/11/2026 (revisao): a via da ponte e recalculada a cada uso (antes valia a da abertura do ia a sessao toda)
+  [ -n "${PONTE_URL:-}" ] && { printf '%s\n' "$PONTE_URL"; return 0; }
+  local u=""; command -v cel >/dev/null 2>&1 && u=$(cel pc-url 2>/dev/null | tail -n 1)
+  case "$u" in http://*|https://*) printf '%s\n' "$u" ;; *) printf '%s\n' "$PONTE_TAILSCALE" ;; esac
+}
+PONTE="$(ponte_url)"   # ponte do PC: projeto ao vivo, skills e caixa de recados (mesma variavel do comando caixa); o ponte_ok a refaz
 CONECTA="${IA_CONECTA:-8}"   # segundos para conectar ao PC: o 1o pacote depois de um tempo parado leva ~3 s ou mais (Tailscale e Wi-Fi acordando; medido em 31/10) e em dados moveis pode ser pior
 case "$CONECTA" in ''|*[!0-9]*) CONECTA=8 ;; esac
 ARMAZ="${IA_ARMAZENAMENTO:-/storage}"
@@ -267,7 +273,11 @@ pega_chave() { CHAVE=$(grep '^OMNIROUTE_API_KEY=' "$HOME/.qwen/.env" 2>/dev/null
 nuvem_em()  { [ "$(cod "http://$1/v1/models" "Authorization: Bearer $CHAVE")" = 200 ]; }
 pc_em()     { curl -s --connect-timeout "$CONECTA" -m "$((CONECTA + 4))" "http://$1/api/tags" 2>/dev/null | grep -q 'llama3.2-32k'; }
 local_ok()  { [ "$(cod http://127.0.0.1:8080/health)" = 200 ]; }
-ponte_ok()  { [ "$(cod "$PONTE/saude")" = 200 ]; }
+ponte_ok()  { # refaz $PONTE (quem chama usa a mesma em seguida) e, se a via local falhar, tenta a Tailscale
+  PONTE=$(ponte_url); [ "$(cod "$PONTE/saude")" = 200 ] && return 0
+  [ -z "${PONTE_URL:-}" ] && [ "$PONTE" != "$PONTE_TAILSCALE" ] || return 1
+  rm -f "$HOME/.cache/cel-pc-url"; PONTE="$PONTE_TAILSCALE"; [ "$(cod "$PONTE/saude")" = 200 ]
+}
 tem_token() { grep -q '^PONTE_PC_TOKEN=.' "$HOME/.qwen/.env" 2>/dev/null; }
 mem_mb()    { local k; k=$(grep -m1 MemAvailable "${IA_MEMINFO:-/proc/meminfo}" 2>/dev/null | tr -s ' ' | cut -d' ' -f2); echo $(( ${k:-0} / 1024 )); }
 escolhe_modelo() { # $1 = grande: a conversa (ia chat) usa o 1,5B se existir e houver memoria; sem $1, o Qwen Code usa o 0,5B (ele manda ~12 mil tokens de cara: no 1,5B seriam ~35 min)
@@ -286,6 +296,8 @@ rotulo_modelo() { case "$MODELO_LOCAL" in "$MODELO_GRANDE") echo "modelo 1,5B" ;
 
 anota() { MEUS+=("$1 $2"); echo "$1 $2" >> "$RUN/pids"; }
 mata() { # PID NOME: so desliga se o processo ainda for o que o ia abriu (o numero pode ter sido reaproveitado)
+  # 29/11/2026 (revisao): o servidor do celular que o Rafael deixou ligado (marca cel-servidor-manter) nunca cai com o ia
+  [ "$2" = omniroute ] && [ -f "$HOME/.cache/cel-servidor-manter" ] && return 0
   [ -n "$1" ] && grep -qa "$2" "/proc/$1/cmdline" 2>/dev/null && kill "$1" 2>/dev/null
 }
 desliga_meus() { # ao sair: nao derruba a ponte se OUTRO Qwen Code esta aberto (outra sessao pode estar usando a mesma ponte sem te-la anotado)
@@ -318,8 +330,23 @@ gw_no_ar() { [ "$(cod "http://127.0.0.1:$GW_PORTA/api/monitoring/health")" = 200
 gw_aquece() { # $1 = chave local. A 1a chamada a /v1/models depois de subir leva ~8 s (medido em 01/11; as seguintes, 0,1 s) e estouraria o tempo curto das sondas: faz essa chamada com paciencia
   printf 'header = "Authorization: Bearer %s"\n' "$1" | curl -s -K - -m 90 -o /dev/null "http://127.0.0.1:$GW_PORTA/v1/models" >/dev/null 2>&1
 }
+gw_pelo_cel() { [ -z "${IA_GW_DIR:-}" ] && [ "$GW_PORTA" = 20129 ] && command -v cel >/dev/null 2>&1; }
 gw_liga() { # sobe o OmniRoute do celular so em 127.0.0.1:$GW_PORTA e sem painel; um SIGTERM no supervisor derruba tambem o servidor (medido em 01/11)
   gw_no_ar && return 0
+  # 29/11/2026 (revisao): UM dono so da porta 20129. O `cel servidor` (botao Servidor, boot, troca de rede) e esta reserva
+  # subiam cada um o seu node na mesma porta e um derrubava o outro. Com o cel instalado, a reserva e o mesmo servidor:
+  # o cel liga (com trava; sem a marca de manter) e grava o PID; o ia anota esse PID e, ao sair, so o desliga se o Rafael
+  # nao pediu para manter (o `mata` confere a marca). Sem o cel (ou com porta/pasta trocadas a mao), o caminho antigo.
+  if gw_pelo_cel; then
+    echo "  O PC nao respondeu: ligando o servidor do proprio celular (cel servidor ligar; leva cerca de 1 minuto e gasta uns 400 MB)..."
+    # so anota o PID se FOI esta chamada que subiu o node (o PID gravado mudou): o que outro ligou, o ia nao derruba
+    local ap cp; ap=$(cat "$HOME/.cache/cel-servidor.pid" 2>/dev/null)
+    CEL_SERVIDOR_TEMPORARIO=1 cel servidor ligar >"$RUN/omniroute.log" 2>&1
+    cp=$(cat "$HOME/.cache/cel-servidor.pid" 2>/dev/null)
+    case "$cp" in ''|*[!0-9]*) ;; *) [ "$cp" != "$ap" ] && anota "$cp" omniroute ;; esac
+    gw_no_ar && return 0
+    echo "  O servidor do celular nao subiu: veja $RUN/omniroute.log e ~/.cache/cel-servidor.log"; return 1
+  fi
   command -v node >/dev/null 2>&1 || { echo "  Falta o node (pkg install nodejs)."; return 1; }
   local m; m=$(mem_mb)
   if [ "$m" -lt "${IA_GW_MEM_MIN:-800}" ]; then echo "  Memoria livre: ${m} MB (o OmniRoute do celular pede ${IA_GW_MEM_MIN:-800} MB): feche apps e tente de novo."; return 1; fi
@@ -699,6 +726,9 @@ acha_pasta() { # $1 = pasta pedida (ou vazio)
   [ "$PWD" != "$HOME" ] && [ -d "$PWD" ] && { printf '%s' "$PWD"; return; }   # pasta apagada com o terminal aberto: o $PWD fica velho
   [ -n "${IA_PROJETO:-}" ] && [ -d "$IA_PROJETO" ] && { printf '%s' "$IA_PROJETO"; return; }
   local d; while read -r d; do [ -f "$d/CLAUDE.md" ] && { printf '%s' "$d"; return; }; done < <(candidatos)
+  # 03/12/2026: a copia do projeto saiu do celular em 31/10 (o Rafael liberou espaco); com o PC ligado o Univo le o projeto
+  # pela ponte. Sem copia, ~/kit (memoria, skills e bin do Univo) e melhor que a raiz do Termux (o OpenCode reclama dela).
+  [ -d "$HOME/kit" ] && { printf '%s' "$HOME/kit"; return; }
   printf '%s' "$HOME"
 }
 candidatos() { # onde o projeto pode estar (o Termux nao lista /storage, mas /proc/mounts mostra o cartao montado)
@@ -874,7 +904,7 @@ try:   # as mesmas travas do Univo: "Bash(cel sh pm move*)" vira "cel sh pm move
 except Exception:
     pass
 padrao = {"$schema": "https://opencode.ai/config.json",
-          "model": "opencode/glm-5.3-flash-free", "small_model": "opencode/glm-5.3-flash-free",
+          "model": "opencode/deepseek-v4.1-flash-free", "small_model": "opencode/deepseek-v4.1-flash-free",
           "autoupdate": False, "share": "disabled",
           "instructions": ["~/.qwen/QWEN.md"],
           "permission": {"bash": dict({"*": "allow"}, **negar)}}
@@ -904,6 +934,11 @@ glm_instala() {
   tar xzf "$tmp" -C "$OC_DIR" opencode && chmod 700 "$OC_BIN"; rm -f "$tmp"
   glm_config
   glm_ok && echo "  [ok]  OpenCode $(grun "$OC_BIN" --version 2>/dev/null) pronto: ia glm"
+}
+aviso_sem_pc() { # 03/12/2026: com o PC desligado o Rafael viu o OpenCode surgir sem explicacao e achou que a IA nao funcionava
+  echo "PC fora do alcance (desligado ou sem a Tailscale): o Univo completo (memoria, ponte, combos) precisa do PC."
+  echo "Abrindo o OpenCode com o GLM gratis (so internet): e OUTRO programa e leva uns 15 s para aparecer."
+  echo "Digite o pedido e Enter. Sair: Ctrl+C. Quando o PC ligar, rode ia de novo para voltar ao Univo."
 }
 glm_abre() { # $1 = pasta; PEDIDO opcional
   glm_ok || { echo "O OpenCode nao esta instalado. Rode: ia glm instalar"; exit 1; }
@@ -979,7 +1014,7 @@ ID=""
 case "$MODO" in
   auto)
     if [ -n "$CHAVE" ] && garante_nuvem; then ID=codigo
-    elif glm_ok && glm_rede; then echo "Nuvem do PC fora: abrindo o OpenCode com o GLM gratis (so internet)."; glm_abre "$PASTA"
+    elif glm_ok && glm_rede; then aviso_sem_pc; glm_abre "$PASTA"
     elif garante_pc; then ID=llama3.2-32k
     else echo "Nem a nuvem nem o PC responderam (veja: ia status). Abrindo a conversa do celular."; chat; fi ;;
   codigo|auditoria|rapido)

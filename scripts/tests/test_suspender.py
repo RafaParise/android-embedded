@@ -94,8 +94,8 @@ def test_aplicar_chama_pm_suspend_e_confirma_com_dumpsys_depois(importa_script, 
             return types.SimpleNamespace(stdout="package:com.microsoft.teams\npackage:org.fossify.phone", stderr="")
         if c == "settings get secure default_input_method":
             return types.SimpleNamespace(stdout="helium314.keyboard/.Ime", stderr="")
-        if c.startswith("cmd role get-role-holders"):
-            return types.SimpleNamespace(stdout="org.fossify.phone", stderr="")
+        if c == "dumpsys role":  # 02/12/2026: o A12 nao tem "cmd role get-role-holders"
+            return types.SimpleNamespace(stdout="      name=android.app.role.DIALER\n        holders=org.fossify.phone\n", stderr="")
         if c == "dumpsys package com.microsoft.teams":
             saida = "suspended=true" if suspenso["valor"] else "suspended=false"
             return types.SimpleNamespace(stdout=saida, stderr="")
@@ -124,10 +124,8 @@ def _fake_aparelho(chamadas, instalados="package:org.fossify.phone\npackage:heli
             return types.SimpleNamespace(stdout=instalados, stderr="")
         if c == "settings get secure default_input_method":
             return types.SimpleNamespace(stdout="helium314.keyboard/.LatinIME", stderr="")
-        if c == "cmd role get-role-holders --user 0 android.app.role.DIALER":
-            return types.SimpleNamespace(stdout="org.fossify.phone", stderr="")
-        if c.startswith("cmd role get-role-holders"):
-            return types.SimpleNamespace(stdout="", stderr="")
+        if c == "dumpsys role":
+            return types.SimpleNamespace(stdout="      name=android.app.role.DIALER\n        holders=org.fossify.phone\n", stderr="")
         if c.startswith("dumpsys package"):
             return types.SimpleNamespace(stdout="suspended=false", stderr="")
         return types.SimpleNamespace(stdout="", stderr="")
@@ -174,8 +172,8 @@ def test_aplicar_detecta_falha_de_verdade_quando_estado_nao_muda(importa_script,
             return types.SimpleNamespace(stdout="package:com.exemplo.recusado", stderr="")
         if c == "settings get secure default_input_method":
             return types.SimpleNamespace(stdout="helium314.keyboard/.Ime", stderr="")
-        if c.startswith("cmd role get-role-holders"):
-            return types.SimpleNamespace(stdout="org.fossify.phone", stderr="")
+        if c == "dumpsys role":  # 02/12/2026: o A12 nao tem "cmd role get-role-holders"
+            return types.SimpleNamespace(stdout="      name=android.app.role.DIALER\n        holders=org.fossify.phone\n", stderr="")
         if c == "dumpsys package com.exemplo.recusado":
             return types.SimpleNamespace(stdout="suspended=false", stderr="")  # nunca muda
         if c == "pm suspend com.exemplo.recusado":

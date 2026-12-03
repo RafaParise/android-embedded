@@ -1,0 +1,676 @@
+#!/data/data/com.termux/files/usr/bin/python3
+"""usbc - telemetria de TUDO que se liga no USB-C do A12 (pedido do Rafael, 01/12/2026, preparado na etapa 1 do root).
+
+  usbc estado                  papel da porta (host/periferico, fonte/consumidor), tensao, corrente, carregador, PD
+  usbc listar                  aparelhos USB ligados: VID:PID, fabricante, produto, classe, velocidade, consumo, driver
+  usbc vigiar [--segundos N]   registra conectar/desconectar com hora em ~/.local/share/usbc/vigia-AAAAMMDD.jsonl
+                               (padrao 60 s; 0 = ate o Ctrl+C)
+  usbc capturar [--segundos N] [--aplicar]
+                               captura o trafego USB: usbmon se o kernel tiver; senao (caso do A12) o log do kernel
+                               sobre USB e, se o aparelho ligado for placa de rede USB, um .pcap da interface dele
+  usbc adb devices|info|bateria [FINAL-DO-SERIAL]
+                               fala com OUTRO Android ligado por OTG (adb do Termux como root, porta 5038 separada);
+                               so leitura: lista, getprop de modelo/versao e bateria resumida
+  usbc serial                  lista /dev/ttyACM* e /dev/ttyUSB* (Arduino, ESP32, conversores) e avisa driver ausente
+  usbc serial ler [DEV] [--baud 115200] [--linhas 20] [--segundos 15] [--aplicar]
+                               le N linhas da porta serial; sem --aplicar so mostra o que faria (abrir a porta
+                               mexe no DTR e REINICIA o Arduino)
+  usbc serial desfazer DEV     volta a configuracao da porta (stty) gravada antes da leitura
+  usbc relatorio [--json]      junta tudo num resumo curto (numeros de serie mascarados: so os 4 ultimos)
+
+Sem root: le o que o Android deixar (quase nada no A12: o SELinux fecha /sys/class/typec, power_supply e os
+atributos de /sys/bus/usb, medido em 01/12/2026), diz o que falta e, para comandos que so existem com root, mostra
+"precisa de root (etapa 2)" e sai com codigo 3. Nao depende de rede: funciona no Wi-Fi da SEDUC, nos dados ou sem nada.
+Codigos de saida: 0 ok, 2 uso errado ou erro, 3 precisa de root.
+
+O que muda algo, e como DESFAZER:
+  - capturar --aplicar  so se o kernel tiver usbmon e o debugfs nao estiver montado: monta /sys/kernel/debug e
+                        DESMONTA no fim (desfazer manual: su -c 'umount /sys/kernel/debug').
+  - serial ler --aplicar grava antes a configuracao da porta (stty -g) em ~/.local/share/usbc/serial-desfazer-DEV.txt
+                        e a devolve no fim; desfazer manual: usbc serial desfazer DEV. O Arduino reinicia ao abrir.
+  - adb                 sobe um servidor adb de root na porta 5038 (o adb normal do Termux, 5037, nao e tocado) e o
+                        derruba ao terminar (desfazer manual: su -c 'adb -P 5038 kill-server').
+Nada aqui grava em particao, desliga filtro de rede ou mexe em pacote. Leitura de arquivos e logs fica no ~ do Termux.
+"""
+import datetime
+import gzip
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+RAIZ = os.environ.get("USBC_RAIZ", "")          # prefixo de /sys, /dev e /proc (os testes apontam para uma arvore falsa)
+SU = os.environ.get("USBC_SU", "su")
+DADOS = pathlib.Path(os.environ.get("USBC_DADOS", str(pathlib.Path.home() / ".local" / "share" / "usbc")))
+PORTA_ADB = "5038"
+PRECISA_ROOT = "precisa de root (etapa 2)"
+
+CLASSES = {"00": "por interface", "01": "audio", "02": "comunicacao (CDC)", "03": "HID (teclado, mouse, controle)",
+           "05": "fisico", "06": "imagem (camera/PTP)", "07": "impressora", "08": "armazenamento", "09": "hub",
+           "0a": "dados CDC", "0b": "smart card", "0d": "seguranca", "0e": "video", "0f": "saude",
+           "10": "audio/video", "dc": "diagnostico", "e0": "sem fio (Bluetooth)", "ef": "diversos",
+           "fe": "especifica (DFU/IrDA)", "ff": "do fabricante"}
+# fabricantes de bancada; o kernel do A12 NAO tem CH341 nem CP210X (config.gz lido em 01/12/2026)
+FABRICANTES = {"18d1": "Google (Android/adb)", "04e8": "Samsung", "2341": "Arduino", "2a03": "Arduino",
+               "1a86": "WCH (CH340)", "10c4": "Silicon Labs (CP210x)", "0403": "FTDI", "067b": "Prolific (PL2303)",
+               "303a": "Espressif (USB nativo)", "2e8a": "Raspberry Pi (RP2040)", "05ac": "Apple", "045e": "Microsoft",
+               "046d": "Logitech", "0781": "SanDisk", "0bda": "Realtek", "0b95": "ASIX (rede USB)"}
+SEM_DRIVER = {"1a86": "CONFIG_USB_SERIAL_CH341", "10c4": "CONFIG_USB_SERIAL_CP210X"}
+CONFIG_INTERESSA = ("USB_MON", "DEBUG_FS", "USB_ACM", "USB_SERIAL", "USB_SERIAL_CH341", "USB_SERIAL_CP210X",
+                    "USB_SERIAL_FTDI_SIO", "USB_SERIAL_PL2303", "USB_NET_CDCETHER", "USB_NET_CDC_NCM",
+                    "USB_NET_RNDIS_HOST", "USB_STORAGE", "USB_HIDDEV", "TYPEC", "USB_CONFIGFS")
+ATRIBUTOS = ("idVendor", "idProduct", "manufacturer", "product", "serial", "bDeviceClass", "speed", "bMaxPower",
+             "version", "busnum", "devnum")
+
+_root = None
+FALTOU = set()  # o que o Android negou sem root
+
+
+def p(caminho):
+    return RAIZ + caminho
+
+
+def rodar(cmd, timeout=20, entrada=None):
+    """Unico ponto que abre processo (os testes trocam esta funcao). Devolve (codigo, saida)."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=entrada)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+
+
+def tem_root():
+    global _root
+    if _root is None:
+        _root = False
+        if shutil.which(SU):
+            cod, saida = rodar([SU, "-c", "id -u"], 15)
+            _root = cod == 0 and saida.strip() == "0"
+    return _root
+
+
+def su_sh(script, timeout=30):
+    cod, saida = rodar([SU, "-c", script], timeout)
+    return saida if cod in (0, 124) else None   # 124 = fim normal do 'timeout N'
+
+
+def ler_direto(caminho):
+    if caminho.endswith("/driver"):
+        return os.path.basename(os.readlink(caminho))
+    with open(caminho, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def ler_varios(caminhos):
+    """Le varios arquivos do sysfs: direto quando o Android deixa; o resto numa UNICA chamada de su."""
+    res, negados = {}, []
+    for c in caminhos:
+        try:
+            res[c] = ler_direto(c).strip()
+        except FileNotFoundError:
+            res[c] = None
+        except OSError:
+            res[c] = None
+            negados.append(c)
+    if negados and tem_root():
+        partes = []
+        for c in negados:
+            q = shlex.quote(c)
+            leitura = f"readlink {q} | sed 's#.*/##'" if c.endswith("/driver") else f"cat {q}"
+            partes.append(f"printf '@@%s\\n' {q}; {leitura} 2>/dev/null")
+        saida = su_sh("; ".join(partes), 30) or ""
+        atual = None
+        for linha in saida.splitlines():
+            if linha.startswith("@@"):
+                atual = linha[2:]
+                res[atual] = ""
+            elif atual is not None:
+                res[atual] = (res[atual] + "\n" + linha).strip()
+        for c in negados:
+            if res.get(c) == "":
+                res[c] = None
+    elif negados:
+        FALTOU.update(negados)
+    return res
+
+
+def listar_dir(caminho):
+    try:
+        return sorted(os.listdir(caminho))
+    except FileNotFoundError:
+        return []
+    except OSError:
+        if tem_root():
+            saida = su_sh(f"ls {shlex.quote(caminho)}", 15)
+            if saida is not None:
+                return sorted(saida.split())
+        FALTOU.add(caminho)
+        return []
+
+
+def mascara(serial):
+    s = (serial or "").strip()
+    if not s:
+        return ""
+    return "****" + s[-4:] if len(s) > 4 else "****"
+
+
+def atual(valor):
+    """'host [device]' -> 'device' (o sysfs marca o papel atual entre colchetes)."""
+    if not valor:
+        return None
+    m = re.search(r"\[([\w-]+)\]", valor)
+    return m.group(1) if m else valor.split()[0]
+
+
+def config_kernel():
+    """Chaves de USB do /proc/config.gz (leitura comum; root so se o Android negar)."""
+    bruto = None
+    try:
+        with gzip.open(p("/proc/config.gz"), "rt", errors="replace") as f:
+            bruto = f.read()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if tem_root():
+            bruto = su_sh(f"zcat {shlex.quote(p('/proc/config.gz'))}", 20)
+    if not bruto:
+        return {}
+    cfg = {}
+    for chave in CONFIG_INTERESSA:
+        m = re.search(rf"^CONFIG_{chave}=(\w+)", bruto, re.M)
+        cfg[chave] = m.group(1) if m else "nao"
+    return cfg
+
+
+# ------------------------------------------------------------------ estado da porta
+def _unidade(valor, tipo):
+    """Converte micro-unidades do power_supply. Heuristica [Provavel]: >= 10000 e micro (uV/uA), senao mili."""
+    try:
+        n = int(valor)
+    except (TypeError, ValueError):
+        return None
+    if tipo == "V":
+        return round(n / 1e6, 2) if abs(n) >= 100000 else round(n / 1e3, 2)
+    return round(n / 1e3) if abs(n) >= 10000 else n   # devolve mA
+
+
+def estado():
+    portas = {}
+    for nome in listar_dir(p("/sys/class/typec")):
+        base = p(f"/sys/class/typec/{nome}")
+        lido = ler_varios([f"{base}/{a}" for a in ("data_role", "power_role", "port_type", "power_operation_mode",
+                                                    "preferred_role", "usb_power_delivery_revision")])
+        portas[nome] = {a.rsplit("/", 1)[1]: (atual(v) if a.endswith("_role") else v) for a, v in lido.items() if v}
+    fontes = {}
+    for nome in listar_dir(p("/sys/class/power_supply")):
+        if nome not in ("usb", "ac", "otg", "battery", "wireless") and "charger" not in nome:
+            continue
+        texto = ler_varios([p(f"/sys/class/power_supply/{nome}/uevent")]).popitem()[1]
+        if not texto:
+            continue
+        kv = dict(l.split("=", 1) for l in texto.splitlines() if "=" in l)
+        g = lambda k: kv.get("POWER_SUPPLY_" + k)
+        fontes[nome] = {k: v for k, v in {
+            "ligado": g("ONLINE"), "tipo": g("TYPE"), "usb_tipo": atual(g("USB_TYPE")), "status": g("STATUS"),
+            "tensao_v": _unidade(g("VOLTAGE_NOW"), "V"), "tensao_max_v": _unidade(g("VOLTAGE_MAX"), "V"),
+            "corrente_ma": _unidade(g("CURRENT_NOW"), "A"), "corrente_max_ma": _unidade(g("CURRENT_MAX"), "A"),
+            "carga_pct": g("CAPACITY"), "temp_c": (int(g("TEMP")) / 10 if (g("TEMP") or "").lstrip("-").isdigit() else None),
+        }.items() if v not in (None, "")}
+    pd = any("power_delivery" in (v.get("power_operation_mode") or "") for v in portas.values()) or \
+        any("PD" in (v.get("usb_tipo") or "") for v in fontes.values())
+    parceiro = any(n.endswith("-partner") for n in portas)
+    return {"typec": portas, "energia": fontes, "pd": pd, "parceiro_ligado": parceiro}
+
+
+def texto_estado(e):
+    linhas = []
+    for nome, v in e["typec"].items():
+        if nome.endswith("-partner") or "-" in nome:
+            continue
+        dados = {"host": "HOST (OTG: o A12 comanda o aparelho ligado)", "device": "PERIFERICO (ligado a PC/carregador)"}
+        energia = {"source": "FONTE (da energia)", "sink": "CONSUMIDOR (recebe energia)"}
+        linhas.append(f"{nome}: dados {dados.get(v.get('data_role'), v.get('data_role') or '?')}, "
+                      f"energia {energia.get(v.get('power_role'), v.get('power_role') or '?')}, "
+                      f"modo {v.get('power_operation_mode') or '?'}")
+    linhas.append(f"Aparelho do outro lado (Type-C): {'sim' if e['parceiro_ligado'] else 'nao detectado'}; "
+                  f"Power Delivery: {'sim' if e['pd'] else 'nao'}")
+    for nome, v in e["energia"].items():
+        partes = [f"{k}={v[k]}" for k in ("ligado", "usb_tipo", "status", "tensao_v", "corrente_ma",
+                                           "corrente_max_ma", "carga_pct", "temp_c") if k in v]
+        linhas.append(f"  {nome}: " + " ".join(partes))
+    return linhas
+
+
+# ------------------------------------------------------------------ aparelhos USB
+def aparelhos():
+    base = p("/sys/bus/usb/devices")
+    nomes = [n for n in listar_dir(base) if ":" not in n]
+    if not nomes:
+        return []
+    caminhos = [f"{base}/{n}/{a}" for n in nomes for a in ATRIBUTOS]
+    interfaces = {n: [i for i in listar_dir(base) if i.startswith(n + ":")] for n in nomes}
+    for n, ifs in interfaces.items():
+        caminhos += [f"{base}/{i}/{a}" for i in ifs for a in ("bInterfaceClass", "driver")]
+    lido = ler_varios(caminhos)
+    lista = []
+    for n in nomes:
+        a = {at: lido.get(f"{base}/{n}/{at}") for at in ATRIBUTOS}
+        vid = (a["idVendor"] or "").lower()
+        classes = [lido.get(f"{base}/{i}/bInterfaceClass") for i in interfaces[n]]
+        drivers = sorted({d for d in (lido.get(f"{base}/{i}/driver") for i in interfaces[n]) if d})
+        cls = (a["bDeviceClass"] or "").lower()
+        if cls in ("00", "") and classes:
+            cls = (classes[0] or "").lower()
+        item = {"porta": n, "raiz": n.startswith("usb"),
+                "vid_pid": f"{vid}:{(a['idProduct'] or '').lower()}" if vid else None,
+                "fabricante": a["manufacturer"] or FABRICANTES.get(vid), "produto": a["product"],
+                "classe": CLASSES.get(cls, cls or None), "velocidade_mbps": a["speed"], "usb": a["version"],
+                "consumo": a["bMaxPower"], "driver": ", ".join(drivers) or None, "serial": mascara(a["serial"]),
+                "dev": (f"/dev/bus/usb/{int(a['busnum']):03d}/{int(a['devnum']):03d}"
+                        if (a["busnum"] or "").isdigit() and (a["devnum"] or "").isdigit() else None)}
+        if vid in SEM_DRIVER:
+            item["aviso"] = f"sem driver no kernel do A12 ({SEM_DRIVER[vid]} desligado): nao vira /dev/ttyUSB"
+        lista.append(item)
+    return lista
+
+
+def termux_usb_lista():
+    """Sem root: o Termux:API ainda lista os caminhos /dev/bus/usb que o Android conhece."""
+    if not shutil.which("termux-usb"):
+        return []
+    cod, saida = rodar(["termux-usb", "-l"], 15)
+    try:
+        return json.loads(saida) if cod == 0 else []
+    except ValueError:
+        return []
+
+
+def texto_aparelhos(lista):
+    linhas = []
+    for a in lista:
+        if a["raiz"]:
+            linhas.append(f"{a['porta']}: controlador USB do A12 (raiz)")
+            continue
+        partes = [a["vid_pid"] or "VID:PID ?", a["fabricante"] or "", a["produto"] or "",
+                  f"[{a['classe']}]" if a["classe"] else "",
+                  f"{a['velocidade_mbps']} Mb/s" if a["velocidade_mbps"] else "",
+                  f"consumo {a['consumo']}" if a["consumo"] else "", f"driver {a['driver']}" if a["driver"] else "",
+                  f"serie {a['serial']}" if a["serial"] else "", a["dev"] or ""]
+        linhas.append(f"{a['porta']}: " + " ".join(x for x in partes if x))
+        if a.get("aviso"):
+            linhas.append(f"   aviso: {a['aviso']}")
+    return linhas
+
+
+# ------------------------------------------------------------------ vigiar
+def _foto():
+    return {n for n in listar_dir(p("/sys/bus/usb/devices")) if ":" not in n and not n.startswith("usb")}
+
+
+def vigiar(segundos=60, intervalo=1.0, dormir=time.sleep, agora=None):
+    agora = agora or (lambda: datetime.datetime.now().isoformat(timespec="seconds"))
+    DADOS.mkdir(parents=True, exist_ok=True)
+    arq = DADOS / f"vigia-{datetime.date.today():%Y%m%d}.jsonl"
+    antes, eventos, inicio = _foto(), 0, time.monotonic()
+    print(f"Vigiando o USB-C ({'sem fim' if not segundos else f'{segundos} s'}); registro em {arq}")
+    if not tem_root():
+        print("Sem root: so o nome da porta (1-1, 1-1.3...); VID:PID e produto " + PRECISA_ROOT + ".")
+    with open(arq, "a", encoding="utf-8") as f:
+        while not segundos or time.monotonic() - inicio < segundos:
+            dormir(intervalo)
+            depois = _foto()
+            mudou = [(n, "conectou") for n in sorted(depois - antes)] + [(n, "desconectou") for n in sorted(antes - depois)]
+            info = {a["porta"]: a for a in aparelhos()} if any(e == "conectou" for _, e in mudou) else {}
+            for n, ev in mudou:
+                a = info.get(n, {})
+                reg = {"hora": agora(), "evento": ev, "porta": n, "vid_pid": a.get("vid_pid"),
+                       "produto": a.get("produto"), "classe": a.get("classe"), "serial": a.get("serial") or None}
+                f.write(json.dumps(reg, ensure_ascii=False) + "\n")
+                f.flush()
+                eventos += 1
+                print(f"{reg['hora']} {ev:11} {n} {reg['vid_pid'] or ''} {reg['produto'] or ''}".rstrip())
+            antes = depois
+    print(f"Fim: {eventos} evento(s).")
+    return 0
+
+
+# ------------------------------------------------------------------ capturar
+def interfaces_rede_usb():
+    res = []
+    for nome in listar_dir(p("/sys/class/net")):
+        alvo = ""
+        try:
+            alvo = os.path.realpath(p(f"/sys/class/net/{nome}/device"))
+        except OSError:
+            pass
+        if "/usb" in alvo:
+            res.append(nome)
+    return res
+
+
+def capturar(segundos=30, aplicar=False):
+    if not tem_root():
+        print(f"usbc capturar: {PRECISA_ROOT}. Sem root o Android nao deixa ler o log do kernel nem o usbmon.")
+        return 3
+    DADOS.mkdir(parents=True, exist_ok=True)
+    carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    cfg = config_kernel()
+    usbmon = p("/sys/kernel/debug/usb/usbmon")
+    if cfg.get("USB_MON") in ("y", "m"):
+        montado = su_sh(f"ls {shlex.quote(usbmon)}/0u", 10)
+        montei = False
+        if not montado:
+            if not aplicar:
+                print("SIMULACAO: o usbmon existe mas o debugfs nao esta montado. Com --aplicar: "
+                      "su -c 'mount -t debugfs none /sys/kernel/debug' e desmonta no fim.")
+                return 0
+            su_sh("mount -t debugfs none /sys/kernel/debug", 15)
+            montei = True
+        destino = DADOS / f"usbmon-{carimbo}.txt"
+        saida = su_sh(f"timeout {int(segundos)} cat {shlex.quote(usbmon)}/0u", segundos + 15) or ""
+        destino.write_text(saida, encoding="utf-8")
+        if montei:
+            su_sh("umount /sys/kernel/debug", 15)
+        print(f"usbmon: {len(saida.splitlines())} linha(s) em {destino} (formato texto do usbmon; abre no Wireshark).")
+        return 0
+    print("O kernel deste aparelho NAO tem usbmon (CONFIG_USB_MON desligado"
+          f"{', debugfs desligado' if cfg.get('DEBUG_FS') == 'nao' else ''}): pacote a pacote do barramento so com "
+          "kernel proprio. Plano B: log do kernel sobre USB/Type-C e, se houver, o .pcap da placa de rede USB.")
+    destino = DADOS / f"usb-kernel-{carimbo}.txt"
+    saida = su_sh(f"timeout {int(segundos)} dmesg -w", segundos + 15) or su_sh("dmesg", 20) or ""
+    filtro = re.compile(r"usb|typec|type-c|otg|vbus|\bpd\b|cdc|acm|hid|xhci|musb|mtu3|ttyACM|ttyUSB", re.I)
+    linhas = [l for l in saida.splitlines() if filtro.search(l)]
+    destino.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    print(f"Log do kernel: {len(linhas)} linha(s) de USB em {destino}")
+    ifs = interfaces_rede_usb()
+    if ifs and shutil.which("tcpdump") and not aplicar:
+        print(f"SIMULACAO: ha placa de rede USB ({ifs[0]}). Com --aplicar grava o .pcap dela (tcpdump -p, sem modo "
+              "promiscuo); nao use numa rede de terceiros.")
+    elif ifs and shutil.which("tcpdump"):
+        pcap = DADOS / f"rede-usb-{ifs[0]}-{carimbo}.pcap"
+        cod, _ = rodar([SU, "-c", f"timeout {int(segundos)} tcpdump -p -U -i {shlex.quote(ifs[0])} -w - 2>/dev/null"
+                        f" > {shlex.quote(str(pcap))}; chown {os.getuid()}:{os.getgid()} {shlex.quote(str(pcap))}"],
+                       segundos + 15)
+        print(f"Rede USB {ifs[0]}: pcap em {pcap} (sem modo promiscuo)." if pcap.exists() else
+              f"Rede USB {ifs[0]}: o tcpdump nao gravou (codigo {cod}).")
+    elif ifs:
+        print(f"Ha placa de rede USB ({', '.join(ifs)}): pkg install tcpdump para gravar o .pcap dela.")
+    return 0
+
+
+# ------------------------------------------------------------------ outro Android pelo OTG
+GETPROP = ("ro.product.manufacturer", "ro.product.model", "ro.build.version.release", "ro.build.version.sdk",
+           "ro.product.cpu.abi", "ro.build.version.security_patch")
+
+
+def _adb_root(args, timeout=40):
+    adb = shutil.which("adb")
+    home = str(pathlib.Path.home())
+    cmd = f"HOME={shlex.quote(home)} {shlex.quote(adb)} -P {PORTA_ADB} " + " ".join(shlex.quote(a) for a in args)
+    cod, saida = rodar([SU, "-c", cmd + " 2>&1"], timeout)
+    return cod, saida
+
+
+def _adb_aparelhos():
+    _, saida = _adb_root(["devices"])
+    lista = []
+    for l in saida.splitlines():
+        partes = l.split()
+        if len(partes) >= 2 and partes[1] in ("device", "unauthorized", "offline", "recovery", "sideload"):
+            # o servidor novo acha o adbd do PROPRIO A12 (adb por Wi-Fi na 5555) como emulator-5554: nao e o outro
+            if partes[0].startswith(("emulator-", "localhost:", "127.0.0.1:")):
+                continue
+            lista.append((partes[0], partes[1]))
+    return lista
+
+
+def adb_outro(args):
+    sub = args[0] if args else "devices"
+    if sub not in ("devices", "info", "bateria", "parar"):
+        print("usbc adb: use devices | info | bateria [FINAL-DO-SERIAL] | parar")
+        return 2
+    if not tem_root():
+        print(f"usbc adb: {PRECISA_ROOT}. Sem root use: telemetria coletar cabo (termux-usb, um toque de permissao).")
+        return 3
+    if not shutil.which("adb"):
+        print("usbc adb: falta o adb no Termux (pkg install android-tools).")
+        return 2
+    if not (pathlib.Path.home() / ".android" / "adbkey").exists():
+        print("usbc adb: falta a chave ~/.android/adbkey: rode 'adb devices' uma vez SEM root para criar a chave do Termux.")
+        return 2
+    try:
+        if sub == "parar":
+            return 0
+        lista = _adb_aparelhos()
+        if sub == "devices":
+            if not lista:
+                print("Nenhum Android pelo OTG (confira o adaptador OTG e a depuracao USB ligada no OUTRO aparelho).")
+            for s, est in lista:
+                dica = "  -> aceite 'Permitir depuracao USB?' na tela do outro aparelho" if est == "unauthorized" else ""
+                print(f"{mascara(s)}  {est}{dica}")
+            return 0
+        final = args[1] if len(args) > 1 else ""
+        alvo = [s for s, est in lista if est == "device" and s.endswith(final)]
+        if len(alvo) != 1:
+            print("usbc adb: " + ("nenhum aparelho autorizado" if not alvo else
+                                  "mais de um aparelho: passe o final do serial (usbc adb devices)"))
+            return 2
+        s = alvo[0]
+        if sub == "info":
+            script = "; ".join(f"echo {k}=$(getprop {k})" for k in GETPROP)
+            _, saida = _adb_root(["-s", s, "shell", script])
+            print(f"Aparelho {mascara(s)}")
+            for l in saida.splitlines():
+                if "=" in l and l.split("=", 1)[0] in GETPROP:
+                    print("  " + l)
+        else:
+            _, saida = _adb_root(["-s", s, "shell", "dumpsys battery"])
+            chaves = ("AC powered", "USB powered", "status", "health", "level", "voltage", "temperature", "technology")
+            print(f"Bateria de {mascara(s)}")
+            for l in saida.splitlines():
+                k = l.strip().split(":", 1)[0]
+                if k in chaves:
+                    v = l.split(":", 1)[1].strip()
+                    if k == "temperature" and v.isdigit():
+                        v = f"{int(v) / 10} C"
+                    print(f"  {k}: {v}")
+        return 0
+    finally:
+        _adb_root(["kill-server"], 15)   # o servidor de root (5038) nunca fica no ar
+
+
+# ------------------------------------------------------------------ serial
+def portas_serial():
+    res = []
+    for nome in listar_dir(p("/dev")):
+        if re.fullmatch(r"tty(ACM|USB)\d+", nome):
+            drv = ler_varios([p(f"/sys/class/tty/{nome}/device/driver")]).popitem()[1]
+            res.append({"dev": f"/dev/{nome}", "driver": drv})
+    return res
+
+
+def _nome_seguro(dev):
+    return re.sub(r"[^\w]", "_", dev.strip("/"))
+
+
+def serial(args):
+    sub = args[0] if args and not args[0].startswith("-") and not args[0].startswith("/") else "listar"
+    resto = args[1:] if sub != "listar" or (args and args[0] == "listar") else args
+    if sub == "listar":
+        portas = portas_serial()
+        for q in portas:
+            print(f"{q['dev']}  driver {q['driver'] or '?'}")
+        avisos = [a for a in aparelhos() if a.get("aviso")]
+        for a in avisos:
+            print(f"{a['porta']} {a['vid_pid']} {a['fabricante'] or ''}: {a['aviso']}")
+        if not portas:
+            print("Nenhuma /dev/ttyACM* ou /dev/ttyUSB*. O kernel do A12 tem CDC-ACM (Arduino Uno/Leonardo, ESP32-S2/S3/C3"
+                  " nativo, RP2040), FTDI e PL2303; NAO tem CH340 nem CP210x.")
+        return 0
+    if sub == "desfazer":
+        if not resto:
+            print("usbc serial desfazer DEV")
+            return 2
+        dev = resto[0]
+        arq = DADOS / f"serial-desfazer-{_nome_seguro(dev)}.txt"
+        if not arq.exists():
+            print(f"Nada a desfazer para {dev} (sem {arq.name}).")
+            return 0
+        if not tem_root():
+            print(f"usbc serial desfazer: {PRECISA_ROOT}.")
+            return 3
+        antigo = arq.read_text(encoding="utf-8").strip()
+        su_sh(f"stty -F {shlex.quote(p(dev))} {shlex.quote(antigo)}", 10)
+        print(f"{dev}: configuracao antiga devolvida ({antigo[:40]}...).")
+        return 0
+    if sub != "ler":
+        print("usbc serial [listar] | ler [DEV] [--baud N] [--linhas N] [--segundos N] [--aplicar] | desfazer DEV")
+        return 2
+    baud, linhas, segundos, aplicar, dev = 115200, 20, 15, False, None
+    i = 0
+    try:
+        while i < len(resto):
+            a = resto[i]
+            if a == "--aplicar":
+                aplicar = True
+            elif a in ("--baud", "--linhas", "--segundos"):
+                i += 1
+                v = int(resto[i])
+                baud, linhas, segundos = (v, linhas, segundos) if a == "--baud" else \
+                    (baud, v, segundos) if a == "--linhas" else (baud, linhas, v)
+            else:
+                dev = a
+            i += 1
+    except (IndexError, ValueError):
+        print("usbc serial ler: numero faltando ou invalido.")
+        return 2
+    if baud not in (300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600):
+        print(f"usbc serial ler: taxa {baud} fora da lista comum.")
+        return 2
+    if not tem_root():
+        print(f"usbc serial ler: {PRECISA_ROOT} (as portas /dev/tty* sao do root no Android).")
+        return 3
+    if dev is None:
+        portas = portas_serial()
+        if len(portas) != 1:
+            print("usbc serial ler: " + ("nenhuma porta serial" if not portas else "mais de uma porta: passe o DEV"))
+            return 2
+        dev = portas[0]["dev"]
+    if not re.fullmatch(r"/dev/tty(ACM|USB)\d+", dev):
+        print("usbc serial ler: so /dev/ttyACM* ou /dev/ttyUSB*.")
+        return 2
+    q = shlex.quote(p(dev))
+    if not aplicar:
+        print(f"SIMULACAO: leria {linhas} linha(s) de {dev} a {baud} baud por ate {segundos} s.")
+        print("Abrir a porta mexe no DTR e REINICIA o Arduino. Para valer: acrescente --aplicar.")
+        return 0
+    antigo = (su_sh(f"stty -F {q} -g", 10) or "").strip()
+    DADOS.mkdir(parents=True, exist_ok=True)
+    if antigo:
+        (DADOS / f"serial-desfazer-{_nome_seguro(dev)}.txt").write_text(antigo + "\n", encoding="utf-8")
+    script = (f"stty -F {q} {baud} raw -echo; timeout {int(segundos)} head -n {int(linhas)} {q}; "
+              + (f"stty -F {q} {shlex.quote(antigo)}" if antigo else "true"))
+    saida = su_sh(script, segundos + 15) or ""
+    DADOS.mkdir(parents=True, exist_ok=True)
+    log = DADOS / f"serial-{_nome_seguro(dev)}-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt"
+    log.write_text(saida, encoding="utf-8")
+    print(saida.rstrip())
+    print(f"-- {len(saida.splitlines())} linha(s) em {log}; porta devolvida ao estado anterior.")
+    return 0
+
+
+# ------------------------------------------------------------------ relatorio
+def relatorio(como_json=False):
+    e, aps, cfg = estado(), aparelhos(), config_kernel()
+    portas = portas_serial()
+    eventos = 0
+    for arq in sorted(DADOS.glob("vigia-*.jsonl"))[-7:] if DADOS.exists() else []:
+        eventos += sum(1 for _ in arq.open(encoding="utf-8"))
+    rel = {"root": tem_root(), "estado": e, "aparelhos": aps, "serial": portas, "kernel": cfg,
+           "eventos_vigia_7_dias": eventos, "faltou_sem_root": sorted(FALTOU)[:20],
+           "termux_usb": [] if aps else termux_usb_lista()}
+    if como_json:
+        print(json.dumps(rel, ensure_ascii=False, indent=1))
+        return 0
+    print(f"USB-C do A12 - root: {'sim' if rel['root'] else 'NAO (' + PRECISA_ROOT + ' para quase tudo)'}")
+    for l in texto_estado(e):
+        print(l)
+    ligados = [a for a in aps if not a["raiz"]]
+    print(f"Aparelhos USB: {len(ligados)}")
+    for l in texto_aparelhos(ligados):
+        print("  " + l)
+    if rel["termux_usb"]:
+        print("  (sem root, pelo termux-usb) " + ", ".join(rel["termux_usb"]))
+    print("Serial: " + (", ".join(f"{q['dev']} ({q['driver'] or '?'})" for q in portas) or "nenhuma"))
+    if cfg:
+        print("Kernel: usbmon " + ("sim" if cfg.get("USB_MON") in ("y", "m") else "NAO") +
+              f", CDC-ACM {cfg.get('USB_ACM')}, FTDI {cfg.get('USB_SERIAL_FTDI_SIO')}, PL2303 {cfg.get('USB_SERIAL_PL2303')}"
+              f", CH340 {cfg.get('USB_SERIAL_CH341')}, CP210x {cfg.get('USB_SERIAL_CP210X')}, rede CDC {cfg.get('USB_NET_CDCETHER')}")
+    print(f"Eventos registrados pelo vigiar (7 dias): {eventos}")
+    if FALTOU:
+        print(f"Negado sem root: {len(FALTOU)} caminho(s) do sysfs ({PRECISA_ROOT}).")
+    return 0
+
+
+def _opcao_int(args, nome, padrao):
+    if nome in args:
+        i = args.index(nome)
+        try:
+            return int(args[i + 1])
+        except (IndexError, ValueError):
+            raise SystemExit(f"usbc: {nome} precisa de um numero.")
+    return padrao
+
+
+def principal(argv):
+    if not argv or argv[0] in ("-h", "--help", "ajuda"):
+        print(__doc__.strip())
+        return 0
+    cmd, resto = argv[0], argv[1:]
+    if cmd == "estado":
+        e = estado()
+        if not e["typec"] and not e["energia"]:
+            print("usbc estado: o Android negou /sys/class/typec e /sys/class/power_supply; " + PRECISA_ROOT + ".")
+            return 0 if tem_root() else 3
+        for l in texto_estado(e):
+            print(l)
+        return 0
+    if cmd == "listar":
+        lista = aparelhos()
+        com_dados = [a for a in lista if a["vid_pid"]]
+        if not com_dados and not tem_root():
+            portas = [a["porta"] for a in lista if not a["raiz"]]
+            print("Portas USB vistas: " + (", ".join(portas) or "nenhuma"))
+            extra = termux_usb_lista()
+            if extra:
+                print("termux-usb: " + ", ".join(extra))
+            print(f"VID:PID, produto, classe e driver: {PRECISA_ROOT}.")
+            return 3
+        for l in texto_aparelhos(lista) or ["Nenhum aparelho USB visto."]:
+            print(l)
+        return 0
+    if cmd == "vigiar":
+        return vigiar(_opcao_int(resto, "--segundos", 60))
+    if cmd == "capturar":
+        return capturar(_opcao_int(resto, "--segundos", 30), "--aplicar" in resto)
+    if cmd == "adb":
+        return adb_outro(resto)
+    if cmd == "serial":
+        return serial(resto)
+    if cmd == "relatorio":
+        return relatorio("--json" in resto)
+    print(f"usbc: comando desconhecido '{cmd}'. Veja: usbc ajuda")
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(principal(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

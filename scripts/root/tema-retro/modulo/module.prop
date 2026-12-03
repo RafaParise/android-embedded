@@ -1,0 +1,6 @@
+id=a12-retro
+name=A12 Retro (pixel preto e verde)
+version=v0.1
+versionCode=1
+author=android-embeeded
+description=Fonte pixel (PxPlus IBM VGA, CC BY-SA 4.0, VileR/int10h.org) no lugar da fonte do sistema, sem tocar a particao. DESLIGADO por padrao (FONTE=0 em /data/adb/a12-retro/retro.conf) e inerte sem o arquivo fonte/retro.ttf.

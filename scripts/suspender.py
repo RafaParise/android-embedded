@@ -44,6 +44,14 @@ def sh(cmd, timeout=60):
     return (r.stdout + r.stderr).strip()
 
 
+
+def donos_papel(papel, sh_=None):
+    """Donos de um papel (android.app.role.X). O Android 12 deste A12 NAO tem "cmd role get-role-holders" (02/12/2026:
+    "Unknown command"): le o "dumpsys role" (holders=a;b)."""
+    texto = (sh_ or sh)("dumpsys role")
+    m = re.search(r"name=" + re.escape(papel) + r"\s*\n\s*holders=([^\n]*)", texto)
+    return sorted(x.strip() for x in m.group(1).split(";") if x.strip()) if m else []
+
 def protegidos():
     spec = importlib.util.spec_from_file_location("lote_pacotes", RAIZ / "scripts" / "lote-pacotes.py")
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
@@ -58,7 +66,7 @@ def em_uso_no_aparelho():
     ime = sh("settings get secure default_input_method").split("/", 1)[0].strip()
     nomes.add(ime)
     for papel in ("DIALER", "SMS", "HOME"):
-        nomes.update(sh(f"cmd role get-role-holders --user 0 android.app.role.{papel}").split())
+        nomes.update(donos_papel(f"android.app.role.{papel}"))
     return {n for n in nomes if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+", n)}
 
 

@@ -41,8 +41,8 @@ FOSS = ["helium314.keyboard", "org.fossify.messages", "org.fossify.clock", "org.
         "org.fossify.contacts", "org.fossify.phone", "org.documentfoundation.libreoffice"]  # FeedTV: o Rafael desinstalou em 30/10
 # com.mattgmg.miracastwidget: DESATIVADO a pedido do Rafael em 05/11 (o A12 nao tem Smart View; a TV e pelo ScreenStream)
 PAPEIS = {"android.app.role.SMS": "org.fossify.messages", "android.app.role.BROWSER": "org.mozilla.fennec_fdroid",
-          "android.app.role.HOME": "com.sec.android.app.launcher", "android.app.role.DIALER": "org.fossify.phone"}
-IME = "helium314.keyboard/.latin.LatinIME"
+          "android.app.role.HOME": "app.lawnchair", "android.app.role.DIALER": "org.fossify.phone"}
+IME = "com.samsung.android.honeyboard/.service.HoneyBoardService"  # 29/11/2026: o Rafael escolheu o Samsung Keyboard (layout Brasileiro do teclado Dell)
 # Desativados antes do projeto (script antigo do Rafael) ou por troca manual; conhecidos e aceitos
 ESPERADOS_FORA = {"com.samsung.android.messaging": "trocado pelo Fossify Mensagens",
                   "com.samsung.android.dialer": "trocado pelo Fossify Telefone (lote FOSS-telefone, Rafael 05/11; a emergencia fica no telephonyui)",
@@ -68,6 +68,14 @@ def sh(cmd, timeout=60):
     r = subprocess.run(["adb", "shell", cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     return (r.stdout + r.stderr).replace("\r", "").strip()
 
+
+
+def donos_papel(papel, sh_=None):
+    """Donos de um papel (android.app.role.X). O Android 12 deste A12 NAO tem "cmd role get-role-holders" (02/12/2026:
+    "Unknown command"): le o "dumpsys role" (holders=a;b)."""
+    texto = (sh_ or sh)("dumpsys role")
+    m = re.search(r"name=" + re.escape(papel) + r"\s*\n\s*holders=([^\n]*)", texto)
+    return sorted(x.strip() for x in m.group(1).split(";") if x.strip()) if m else []
 
 def reg(sec, nivel, item, det=""):
     R.append((sec, nivel, item, det))
@@ -195,8 +203,12 @@ def lotes(todos, desativados):
         dos_lotes.update(pk)
         if not lote.get("aplicavel"):
             continue
-        ativos = [p for p in pk if p in todos and p not in desativados]
+        recusados = lote.get("recusados_pelo_sistema") or {}
+        ativos = [p for p in pk if p in todos and p not in desativados and p not in recusados]
         ok = len(pk) - len(ativos)
+        for p in recusados:
+            if p in todos and p not in desativados:
+                reg(s, "INFO", f"lote {nome}: {p}", "o sistema recusa desativar: " + recusados[p][:90])
         reg(s, "OK" if not ativos else "FALHA", f"lote {nome}", f"{ok}/{len(pk)} desativados ou ausentes" + (f"; ativos: {', '.join(ativos[:4])}" if ativos else ""))
         for velho, novo in (lote.get("substitutos") or {}).items():
             if velho in desativados or velho not in todos:
@@ -223,7 +235,7 @@ def essenciais(todos, desativados):
 def papeis():
     s = "Papeis e teclado"
     for papel, esperado in PAPEIS.items():
-        atual = sh(f"cmd role get-role-holders {papel}")
+        atual = ";".join(donos_papel(papel))
         det = atual or "SEM DONO"
         if atual != esperado:
             det += f" (esperado {esperado})"
@@ -282,7 +294,7 @@ def foss(todos, desativados, caminho):
         vol = "cartao" if "/mnt/expand/" in caminho.get(p, "") else "interna"
         ver = re.search(r"versionName=(\S+)", sh(f"dumpsys package {p} | grep -m1 versionName"))
         reg(s, "FALHA" if p in desativados else "OK", p, f"{ver.group(1) if ver else '?'} | {vol}")
-    for p in ("org.videolan.vlc", "com.junkfood.seal"):
+    for p in ("com.junkfood.seal",):  # VLC saiu em 02/12 (Just Player nao pede acesso a todos os arquivos)
         m = re.search(r"MANAGE_EXTERNAL_STORAGE: (\w+)", sh(f"cmd appops get {p} MANAGE_EXTERNAL_STORAGE"))
         reg(s, "OK" if m and m.group(1) == "allow" else "FALHA", f"{p} acesso a todos os arquivos", m.group(1) if m else "?")
     reg(s, "INFO", "alarme (Fossify Relogio)", f"{sh('dumpsys alarm | grep -c org.fossify.clock')} entradas no AlarmManager")

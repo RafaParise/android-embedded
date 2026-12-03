@@ -27,7 +27,9 @@ $tmp = ''
 try {
     $raiz = Split-Path -Parent $PSScriptRoot
     . (Join-Path $PSScriptRoot 'padroes-segredo.ps1')
-    $perfil = $env:USERPROFILE
+    # 03/12/2026: no Linux (Bazzite) nao ha USERPROFILE nem C:\Projetos; o Join-Path do pwsh troca \ por / sozinho
+    $perfil = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $projetos = if ($IsLinux -or $IsMacOS) { Join-Path $HOME 'Projetos' } else { 'C:\Projetos' }
     $essenciais = @('spec-driven-development', 'planning-and-task-breakdown', 'incremental-implementation', 'test-driven-development',
         'debugging-and-error-recovery', 'code-review-and-quality', 'git-workflow-and-versioning', 'security-and-hardening')
     $agentBase = Join-Path $perfil '.claude\plugins\cache\addy-agent-skills\agent-skills'
@@ -92,9 +94,9 @@ try {
     }
     # 2) estrategias
     Copia-Um (Join-Path $perfil '.claude\CLAUDE.md') (Join-Path $dEst 'CLAUDE-global-do-claude-code.md')
-    Copia-Um 'C:\Projetos\kit-ia-professor\POLITICA-DIVISAO-TRABALHO.md' (Join-Path $dEst 'POLITICA-DIVISAO-TRABALHO.md')
-    Copia-Um 'C:\Projetos\kit-ia-professor\LEIA-ME.md' (Join-Path $dEst 'kit-ia-professor-LEIA-ME.md')
-    Copia-Um 'C:\Projetos\hermes-trabalho\android-embeeded\AGENTS.md' (Join-Path $dEst 'hermes-AGENTS.md')
+    Copia-Um (Join-Path $projetos 'kit-ia-professor\POLITICA-DIVISAO-TRABALHO.md') (Join-Path $dEst 'POLITICA-DIVISAO-TRABALHO.md')
+    Copia-Um (Join-Path $projetos 'kit-ia-professor\LEIA-ME.md') (Join-Path $dEst 'kit-ia-professor-LEIA-ME.md')
+    Copia-Um (Join-Path $projetos 'hermes-trabalho\android-embeeded\AGENTS.md') (Join-Path $dEst 'hermes-AGENTS.md')
     Copia-Um (Join-Path $skillsUsuario 'kit-turbo\README.md') (Join-Path $dEst 'kit-turbo-README.md')
     # 3) snapshot do projeto (so leitura): CLAUDE.md, memoria/*.md de primeiro nivel e scripts/ de primeiro nivel
     Copia-Um (Join-Path $raiz 'CLAUDE.md') (Join-Path $dProj 'CLAUDE.md') -Obrigatorio
