@@ -1,0 +1,6 @@
+id=a12-modo-banco
+name=Modo banco (Mercado Pago, bancos, gov.br)
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Ao abrir app de banco/governo (lista extras.txt): tira a acessibilidade do Botoes e do KDE Connect e fecha o aFreeRDP/aRDP; ao sair, devolve. Desfazer: remover o modulo.

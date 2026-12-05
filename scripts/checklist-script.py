@@ -90,7 +90,7 @@ PACOTES = [
     ("Fase 4", "com.samsung.android.rubin.app", "desativar", "Customization Service"),
     ("Fase 4", "com.sec.android.daemonapp", "desativar", "Clima Samsung"),
     ("Fase 4", "com.google.android.googlequicksearchbox", "desativar", "app Google: perde Assistente, widget e ditado Google"),
-    ("Fase 4", "com.google.android.apps.maps", "trocar:app.organicmaps", "Maps trocado pelo Organic Maps"),
+    ("Fase 4", "com.google.android.apps.maps", "manter", "05/12/2026: o Rafael ficou com o Google Maps E o Organic Maps (cel viagem usa os dois)"),
     ("Fase 4", "com.google.android.apps.photos", "desativar", ""),
     ("Fase 4", "com.sec.android.gallery3d", "trocar:org.fossify.gallery", "UAD-ng: 'dependencia da camera'; testado com o Open Camera"),
     ("Fase 4", "com.sec.android.app.myfiles", "trocar:org.fossify.filemanager", "UAD-ng: perde formatar/desmontar o SD nas Configuracoes (o PC formata)"),
@@ -103,7 +103,7 @@ PACOTES = [
     ("Apps", "com.tailscale.ipn", "foss", "rede Tailscale PC-celular"),
     ("Apps", "com.freerdp.afreerdp", "foss", "RDP livre no lugar do RD Client da Microsoft"),
     ("Dashcam", "net.sourceforge.opencamera", "foss", "camera"),
-    ("Dashcam", "app.organicmaps", "foss", "mapas"),
+    ("Dashcam", "app.organicmaps", "foss", "mapas (junto do Google Maps desde 05/12)"),
     ("Termux", "com.termux", "foss", "terminal (F-Droid)"),
 ]
 
@@ -142,11 +142,8 @@ APPOPS = [
     ("Fase 2", "com.microsoft.teams", "RUN_IN_BACKGROUND", "ignore", "", ""),
     ("Termux", "com.termux", "RUN_IN_BACKGROUND", "ignore", "zero consumo ocioso. Atualizado em 02/11: nao impede o guarda `saida` nem o Termux:Boot (processo do Termux e servico em primeiro plano; 2 reboots reais provados com este ajuste)", ""),
     ("Dashcam", "net.sourceforge.opencamera", "PICTURE_IN_PICTURE", "allow", "", ""),
-    ("Dashcam", "app.organicmaps", "PLAY_AUDIO", "allow", "", ""),
     ("Dashcam", "net.sourceforge.opencamera", "SYSTEM_ALERT_WINDOW", "allow", "",
      "sem efeito tecnico no que o script promete (prioridade na chamada) e abre permissao de sobreposicao; nao concedido"),
-    ("Dashcam", "app.organicmaps", "SYSTEM_ALERT_WINDOW", "allow", "",
-     "idem: permissao de sobreposicao desnecessaria; nao concedida"),
 ]
 BUCKETS = [("Fase 2", "com.whatsapp.w4b", "30", "30 = FREQUENT (nao 'restrito'); push continua chegando")]
 WHITELIST = [("Dashcam", "net.sourceforge.opencamera"), ("Dashcam", "app.organicmaps")]

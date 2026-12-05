@@ -47,7 +47,17 @@ def bateria_ok(texto):
         return False, "nao li a bateria"
     nivel, status = int(n.group(1)), int(s.group(1))
     pode = nivel >= 3 and status in (2, 5)
+    if not pode and sem_carga_autorizada(nivel):
+        return True, f"bateria {nivel}% sem carga, AUTORIZADO pelo Rafael hoje (A12_SEM_CARGA)"
     return pode, f"bateria {nivel}% {'carregando' if pode else 'SEM carregar'}"
+
+
+def sem_carga_autorizada(nivel, hoje=None):
+    """Autorizacao do Rafael do dia (A12_SEM_CARGA=AAAA-MM-DD), so com 50% ou mais. So vale para os comandos do PC;
+    o ciclo automatico no celular continua exigindo carga (sd-gerente.sh pode_rodar)."""
+    import datetime
+    dia = os.environ.get("A12_SEM_CARGA", "")
+    return bool(dia) and dia == (hoje or datetime.date.today().isoformat()) and nivel >= 50
 
 
 def lista_da_simulacao(texto):
@@ -55,17 +65,36 @@ def lista_da_simulacao(texto):
     return [m.group(1) for m in re.finditer(r"^levaria: (.+?) -> ", texto, re.M)]
 
 
-def conferir_backup(origens, manifesto, md5_celular):
-    """-> lista de (origem, motivo) que NAO estao no backup do PC com o mesmo md5. Vazia = pode ligar."""
+def conferir_backup(origens, manifesto, md5_celular, pasta=None):
+    """-> lista de (origem, motivo) SEM copia conferida no PC. Vazia = pode ligar.
+    manifesto = arquivos.json do copia-a12.py: {relativo: {"pc": relativo_no_PC, "md5": ...}} (ou {relativo: md5});
+    alem do md5 anotado, recalcula o md5 do arquivo que esta de fato no PC (o backup tem de existir e estar inteiro)."""
+    import hashlib
+    pasta = pathlib.Path(pasta or BACKUP)
     faltam = []
     for o in origens:
         rel = o[len(INTERNA) + 1:] if o.startswith(INTERNA + "/") else None
         if rel is None:
             faltam.append((o, "fora da memoria interna"))
-        elif rel not in manifesto:
+            continue
+        if rel not in manifesto:
             faltam.append((o, "nao esta no backup do PC"))
-        elif md5_celular.get(o) != manifesto[rel]:
+            continue
+        v = manifesto[rel]
+        anotado, no_pc = (v.get("md5"), v.get("pc") or rel) if isinstance(v, dict) else (v, rel)
+        if md5_celular.get(o) != anotado:
             faltam.append((o, "md5 do backup diferente do celular"))
+            continue
+        arq = pasta / "arquivos" / no_pc
+        if not arq.is_file():
+            faltam.append((o, "arquivo do backup nao existe no PC"))
+            continue
+        h = hashlib.md5()
+        with open(arq, "rb") as f:
+            for bloco in iter(lambda: f.read(4 << 20), b""):
+                h.update(bloco)
+        if h.hexdigest() != anotado:
+            faltam.append((o, "copia no PC diferente (ou corrompida)"))
     return faltam
 
 
@@ -101,6 +130,8 @@ def motor(acao, limite=900):
 
 def instalar():
     exige_bateria()
+    if "sim" in su(f"[ -d {DADOS}/trava ] && echo sim"):
+        sys.exit("um ciclo esta levando arquivos agora (trava); reinstale depois que terminar (veja: estado). Nada foi mudado.")
     tmp = "/data/local/tmp/a12-sd"
     roda("adb", "shell", f"mkdir -p {tmp}")
     for f in ("module.prop", "service.sh", "sd-gerente.sh"):
@@ -110,6 +141,9 @@ def instalar():
     print(su(f"mkdir -p {MOD} {DADOS} && cp {tmp}/module.prop {tmp}/service.sh {tmp}/sd-gerente.sh {MOD}/ && "
              f"chmod 755 {MOD}/service.sh {MOD}/sd-gerente.sh && chmod 700 {DADOS} && "
              f"[ -f {DADOS}/modo ] || echo simular > {DADOS}/modo; rm -r {tmp}; "
+             # laco velho: o mksh nao morre com TERM esperando o sleep; mata o sleep (filho) e depois o laco (KILL se preciso)
+             f"p=$(cat {DADOS}/laco.pid 2>/dev/null); if [ -n \"$p\" ] && grep -q sd-gerente /proc/$p/cmdline 2>/dev/null; then "
+             f"pkill -P $p; kill $p; sleep 1; [ -d /proc/$p ] && kill -9 $p; fi; "
              f"setsid sh {MOD}/service.sh </dev/null >/dev/null 2>&1 & echo instalado, modo: $(cat {DADOS}/modo)"))
     print("o laco espera 10 min depois do boot e roda a cada 6 h; em modo simular so anota (veja: simular / estado)")
 

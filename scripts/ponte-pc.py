@@ -91,7 +91,7 @@ MAX_PERFIL = 60 * 1024  # o mesmo teto do bin/telemetria (19/11: inventário de 
 MAX_PERFIS_POR_HORA = 60
 SECOES_PERFIL = {"univo_telemetria", "id", "quando", "alvo", "origem", "rotulo", "aparelho", "cpu", "memoria", "armazenamento",
                  "tela", "gpu", "bateria", "rede", "software", "testes", "arena", "avisos",
-                 "sistema", "apps", "processos"}
+                 "sistema", "apps", "processos", "bluetooth", "hotspot"}  # 05/12: Bluetooth e hotspot (so contagens)
 SO_PC_PERFIL = {"sistema", "apps", "processos"}  # inventário de programas e processos: só de PC, nunca de celular
 PRIVADO_PERFIL = [  # conferencia independente da do celular (a mesma lista do bin/telemetria)
     re.compile(r"\b([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"),
@@ -950,6 +950,33 @@ class Ponte:
             textos[chave] = texto.rstrip("\n")
         return textos
 
+    def rede_local(self, saida_ip=None):
+        """05/12/2026 (Rafael: "o modo servidor desativa assim que sair da mesma rede do PC"): as redes PRIVADAS do PC
+        (Wi-Fi, cabo/DMZ), como "endereco/prefixo", para o celular saber se esta na mesma rede. Sem Tailscale (100.64/10),
+        sem loopback e sem a ponte do Docker. So com token (o endereco da casa nao vai a quem nao e do Rafael)."""
+        import ipaddress
+        if saida_ip is None:
+            try:
+                saida_ip = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                saida_ip = "[]"
+        redes = []
+        try:
+            for itf in json.loads(saida_ip or "[]"):
+                nome = itf.get("ifname", "")
+                if nome == "lo" or nome.startswith(("tailscale", "docker", "br-", "veth", "virbr")):
+                    continue
+                for a in itf.get("addr_info", []):
+                    end, pre = a.get("local"), a.get("prefixlen")
+                    if not end or pre is None:
+                        continue
+                    ip = ipaddress.ip_address(end)
+                    if ip.is_private and ip not in ipaddress.ip_network("100.64.0.0/10"):
+                        redes.append(f"{end}/{pre}")
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return {"redes": redes}
+
     def kit_versao(self):
         """12 caracteres que mudam quando muda QUALQUER arquivo do kit ou o texto do instalador (o celular compara)."""
         h = hashlib.sha256()
@@ -1448,6 +1475,8 @@ def cria_servidor(ponte, token, porta=PORTA_PADRAO, host="127.0.0.1", log=None, 
             ler = (q.get("inicio", 1), q.get("fim"))
             if metodo == "GET" and rota == "celular/instalador":  # o mesmo instalador, SEM token: para o `caixa atualizar`
                 return Texto(ponte.instalador(None, url_publica))
+            if metodo == "GET" and rota == "rede-local":
+                return ponte.rede_local()
             if metodo == "GET" and rota == "celular/versao":
                 return {"kit": ponte.kit_versao(), "ponte": VERSAO}
             if metodo == "GET" and rota == "memoria/pacote":

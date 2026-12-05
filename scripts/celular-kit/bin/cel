@@ -9,10 +9,11 @@
 #   cel internet reiniciar          modo aviao por 4 s (derruba e religa Wi-Fi e dados)
 #   cel tela apagar|acender|status  escurece SEM bloquear (depuracao segue; acende com dois toques ou volume para cima)
 #   cel economia-dados ligar|desligar|status   Economia de dados do Android (sem dado em segundo plano no 4G; nao comprime)
+#   cel botoes historico|falhas [N]             cada toque nos botoes do painel: hora, botao, ok/FALHA e a frase da tela
 #   cel acordado ligar|desligar|status         Permanecer acordado enquanto carrega (tela nao apaga no cabo)
 #   cel dev toques|ponteiro|limites|gpu|overdraw [ligar|desligar|alternar|status] · cel pc ACAO (lista: cel pc lista) · cel cabo ligar|desligar|status (internet pelo cabo/DMZ)
 #   cel lanterna ligar|desligar                Lanterna (Termux:API; funciona sem a depuracao sem fio)
-#   cel viagem iniciar|parar|status            camera de viagem: Open Camera em janela sobre o mapa, cartao SD/Dashcam, calor so avisa
+#   cel viagem iniciar [organic]|parar|status  camera de viagem: Open Camera em janela sobre o Google Maps (ou o Organic Maps), cartao SD/Dashcam
 #   cel limpar                      apaga o cache de todos os apps (os dados ficam) · cel otimizar = limpar + fechar apps parados (RAM antes/depois; --tudo para tambem o ScreenStream ocioso)
 #   cel abrir TELA | cel telas      abre a tela de configuracao (wifi, bluetooth, tela, som, bateria, apps, armazenamento, desenvolvedor...)
 #   cel abrir-app PACOTE · cel apps [texto] · cel procurar TEXTO (arquivos, apps e configuracoes)
@@ -170,6 +171,40 @@ sys.exit(0 if ok else 1)
     fi
   fi
   mkdir -p "$HOME/.cache" && printf '%s\n' "$u" > "$c"; printf '%s\n' "$u"
+}
+atualiza_redes_do_pc() { # 05/12/2026: guarda as redes privadas do PC (GET /v1/rede-local, so com token) em ~/.cache/cel-pc-redes
+  local tk url r
+  tk=$(grep -m1 '^PONTE_PC_TOKEN=' "$HOME/.qwen/.env" 2>/dev/null | cut -d= -f2-)
+  [ -n "$tk" ] && command -v curl >/dev/null 2>&1 || return 1
+  url="${PONTE_URL:-$(pc_url)}"
+  r=$(printf 'header = "Authorization: Bearer %s"\n' "$tk" | curl -s -f -K - --connect-timeout 3 -m 6 "$url/v1/rede-local" 2>/dev/null) || return 1
+  case "$r" in *'"redes"'*) mkdir -p "$HOME/.cache"; printf '%s\n' "$r" > "$HOME/.cache/cel-pc-redes" ;; *) return 1 ;; esac
+}
+mesma_rede_do_pc() { # 05/12/2026 (Rafael: "o modo servidor desativa assim que sair da mesma rede do PC: Wi-Fi, cabo, DMZ")
+  # 0 = este celular esta numa rede LOCAL do PC (cabo/DMZ, o mesmo Wi-Fi ou o PC no hotspot daqui): algum endereco do
+  # celular cai numa rede privada do PC E o PC responde no ssh (porta 22) NESSE endereco local (outra casa com a mesma
+  # faixa 192.168.1.x nao engana). A Tailscale NAO conta. Sem a lista do PC guardada: 1 (fora).
+  local lista="${CEL_PC_REDES:-$HOME/.cache/cel-pc-redes}" alvo
+  [ -f "$lista" ] && command -v python3 >/dev/null 2>&1 || return 1
+  alvo=$(CEL_LISTA="$lista" python3 -c '
+import fcntl, ipaddress, json, os, socket, struct
+try:
+    redes = [ipaddress.ip_interface(r) for r in json.load(open(os.environ["CEL_LISTA"])).get("redes", [])]
+except Exception:
+    redes = []
+meus = []
+for n in os.environ.get("CEL_IFS", "eth0 wlan0 swlan0 rndis0 usb0 ncm0").split():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        meus.append(ipaddress.ip_address(socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", n.encode()))[20:24])))
+    except OSError:
+        pass
+for r in redes:
+    if any(m in r.network and m != r.ip for m in meus):
+        print(r.ip)
+' 2>/dev/null)
+  for h in $alvo; do timeout 3 bash -c ": </dev/tcp/$h/${CEL_PC_PORTA_LOCAL:-22}" 2>/dev/null && return 0; done
+  return 1
 }
 pede_ao_pc() { # $1 = acao da lista fechada da ponte do PC; o token vai pela entrada padrao do curl, nunca na linha de comando
   local tk url
@@ -432,6 +467,7 @@ faz_acha() { # $f = frase normalizada -> CMD (comando fixo, nunca texto do usuar
     if tem "ta gravando" "esta gravando" "como esta" "status" "gravando mesmo"; then CMD="cel viagem status"
     elif para_ || desl; then CMD="cel viagem parar"
     elif tem "lanterna" "flash" "luz"; then CMD="cel viagem lanterna"
+    elif tem "organic"; then CMD="cel viagem iniciar organic"
     else CMD="cel viagem iniciar"; fi
   elif tem "lanterna"; then
     if desl; then CMD="cel lanterna desligar"; else CMD="cel lanterna ligar"; fi
@@ -607,7 +643,7 @@ case "${1:-status}" in
       *) echo "Use: cel lanterna ligar|desligar"; exit 2 ;;
     esac ;;
   viagem) # camera de viagem (06/11 noite; o Rafael tirou o FadCam e prefere o Open Camera): Open Camera numa JANELA FLUTUANTE
-    # sobre o Organic Maps em tela cheia (os dois na tela: o Open Camera so grava visivel), video na pasta Dashcam do cartao.
+    # sobre o mapa em tela cheia (05/12: Google Maps por padrao; `cel viagem iniciar organic` usa o Organic Maps) (os dois na tela: o Open Camera so grava visivel), video na pasta Dashcam do cartao.
     # Provado no A12: am start --windowingMode 5 + am task resize; volume para cima comeca e para (o volume de midia nao muda).
     VG="$HOME/.cache/viagem"; mkdir -p "$VG"
     SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
@@ -633,8 +669,9 @@ case "${1:-status}" in
       case "$(sh_ "dumpsys window | grep -m1 isKeyguardShowing #VG-BLOQ" 2>/dev/null)" in *isKeyguardShowing=true*) return 1 ;; esac
       return 0
     }
+    mapa_app() { case "$(cat "$VG/mapa" 2>/dev/null)" in organic) echo app.organicmaps/.DownloadResourcesActivity ;; *) echo com.google.android.apps.maps/com.google.android.maps.MapsActivity ;; esac; }
     comeca() { # mapa em tela cheia, camera na janela por cima, volume = gravar
-      [ -f "$VG/sem-mapa" ] || { sh_ "am start -n app.organicmaps/.DownloadResourcesActivity" >/dev/null 2>&1; sleep "${VIAGEM_ESPERA_MAPA:-3}"; }
+      [ -f "$VG/sem-mapa" ] || { sh_ "am start -n $(mapa_app)" >/dev/null 2>&1; sleep "${VIAGEM_ESPERA_MAPA:-3}"; }
       sh_ "am start --windowingMode 5 -n $OC/.MainActivity" >/dev/null 2>&1 || return 1
       sleep "${VIAGEM_ESPERA:-4}"
       local id; id=$(janela_aberta); [ -n "$id" ] || return 1
@@ -649,7 +686,7 @@ case "${1:-status}" in
       local id=$1 t=$2 x=$3; shift 3
       termux-notification --id "$id" --title "$t" --content "$x" "$@" >/dev/null 2>&1
     }
-    sem_conexao() { echo "Sem conexao com o sistema (cel conectar). Sem ela, a mao: abra o Organic Maps, depois o Open Camera em janela pop-up, e grave."; exit 2; }
+    sem_conexao() { echo "Sem conexao com o sistema (cel conectar). Sem ela, a mao: abra o Google Maps (ou o Organic Maps), depois o Open Camera em janela pop-up, e grave."; exit 2; }
     case "${2:-status}" in
       iniciar|ligar|gravar)
         adb_ok || sem_conexao
@@ -657,7 +694,11 @@ case "${1:-status}" in
         [ -n "$PASTA" ] || { echo "Nao achei a pasta Dashcam no cartao SD (o cartao esta no celular? e la que o Open Camera grava)."; exit 1; }
         echo "$PASTA" > "$VG/pasta"
         if crescendo; then echo "Ja esta gravando: $(basename "$(ultimo)")."; exit 0; fi
-        if [ "${3:-}" = "--sem-mapa" ]; then : > "$VG/sem-mapa"; else rm -f "$VG/sem-mapa"; fi
+        case "${3:-}" in   # 05/12/2026: os dois mapas (Rafael); a escolha fica gravada para a camera que volta sozinha
+          --sem-mapa) : > "$VG/sem-mapa" ;;
+          organic|organic-maps|om) rm -f "$VG/sem-mapa"; echo organic > "$VG/mapa" ;;
+          *) rm -f "$VG/sem-mapa"; echo google > "$VG/mapa" ;;
+        esac
         comeca || { echo "Nao abri o Open Camera em janela (instalado?)."; exit 1; }
         if ! crescendo; then
           tecla_gravar   # so mais uma vez (nao esta gravando, entao isto so comeca)
@@ -669,7 +710,7 @@ case "${1:-status}" in
         aviso viagem "Gravando a viagem" "Parar: este botao (ou o Univo). Se o Open Camera fechar sozinho, volta. Calor so gera aviso." --ongoing --icon videocam --button1 "Parar" --button1-action "bash $SELF viagem parar"
         echo "Gravando a viagem no cartao ($PASTA), Open Camera na janela do canto e o mapa na tela; partes de 20 min."
         echo "Parar: botao Parar do aviso 'Gravando a viagem' ou cel viagem parar. Se o Open Camera fechar sozinho (calor), a gravacao VOLTA."
-        echo "Calor: so AVISO. O sistema da Samsung pode fechar a camera no calor (sem root nao sai): se fechar, a camera volta sozinha (~30 s) e o que ja foi gravado fica salvo."
+        echo "Calor: so AVISO (42 e 45 C). Desde 05/12 o fechador da Samsung (SDHMS) esta escondido pelo root (CALOR_SDHMS=1); se algo fechar a camera, ela volta sozinha (~30 s) e o que ja foi gravado fica salvo."
         ;;
       parar)
         rm -f "$VG/ligada"
@@ -967,6 +1008,20 @@ case "${1:-status}" in
       volume-mais) k=24 ;; volume-menos) k=25 ;; *) echo "Use: cel tecla voltar|inicio|recentes|enter|apagar|tab|volume-mais|volume-menos (liga/desliga a tela: cel tela)"; exit 2 ;;
     esac
     precisa; sh_ "input keyevent $k"; echo "Tecla ${2} enviada." ;;
+  botoes) # 05/12/2026 (Rafael: "se as telemetrias estiverem bem configuradas vai saber a mensagem que apareceu e a falha"):
+    # o historico do app Botoes (cada toque, o codigo e a frase que apareceu na tela), lido pelo adb sem root
+    precisa
+    H=/sdcard/Android/data/br.kit.botoes/files/historico.log
+    n="${3:-20}"; case "$n" in ''|*[!0-9]*) n=20 ;; esac
+    case "${2:-historico}" in
+      historico) r=$(sh_ "tail -n $n $H 2>/dev/null") ;;
+      falhas) r=$(sh_ "awk -F'\t' '\$3 != \"0\"' $H 2>/dev/null | tail -n $n") ;;
+      *) echo "Use: cel botoes historico|falhas [N]   (N = quantas linhas, padrao 20)"; exit 2 ;;
+    esac
+    if [ -z "$(printf '%s' "$r" | tr -d '[:space:]')" ]; then
+      [ "${2:-historico}" = falhas ] && echo "Nenhuma falha registrada." || echo "Nenhum registro ainda (o historico comeca com o app Botoes de 05/12/2026)."
+    else printf '%s\n' "$r" | tr -d '\r' | awk -F'\t' '{c=($3=="0")?"ok":"FALHA " $3; printf "%s  %-16s %-9s %s\n", $1, $2, c, $4}'; fi
+    exit 0 ;;
   cabo) # 29/11/2026 (pedido do Rafael): internet pelo cabo Ethernet (DMZ) liga/desliga SEM tirar o cabo. O interruptor e o
     # da Samsung (Configuracoes > Conexoes > Mais configuracoes > Ethernet): so o sistema muda (setUserDisabled pede a
     # assinatura da plataforma) e a chave system eth_disabled so vale ao plugar de novo; por isso o cel abre a tela por
@@ -996,6 +1051,15 @@ case "${1:-status}" in
     precisa
     d=$(sh_ "settings get system eth_disabled" | tr -d '\r'); [ "$d" = 1 ] && lig=0 || lig=1
     case "$a" in ligar) quer=1 ;; desligar) quer=0 ;; alternar) quer=$((1 - lig)) ;; status) quer=$lig ;; esac
+    # 05/12/2026 (falha vista no historico dos Botoes, 14:39): sem o adaptador plugado nao existe eth0 e a tela de Ethernet
+    # da Samsung NAO tem interruptor; o cel procurava 5 vezes (~25 s) e saia com "Nao achei o interruptor (tela
+    # bloqueada?)". Agora: sem cabo, so grava a escolha (vale ao plugar) e responde na hora.
+    if [ "$a" != status ] && [ "$(sh_ "[ -e /sys/class/net/eth0 ] && echo 1 || echo 0" | tr -d '\r')" = 0 ]; then
+      sh_ "settings put system eth_disabled $((1 - quer))" >/dev/null 2>&1
+      if [ "$quer" = 1 ]; then echo "Sem cabo plugado: a internet pelo cabo fica LIGADA e vale assim que plugar."
+      else echo "Sem cabo plugado: a internet pelo cabo fica DESLIGADA (ao plugar, o Wi-Fi continua)."; fi
+      echo "Internet pelo cabo (sem cabo plugado): $([ "$quer" = 1 ] && echo ligado || echo desligado)"; exit 0
+    fi
     if [ "$quer" != "$lig" ]; then
       # fecha o painel antes: com ele aberto, o 1o interruptor da tela seria um botao do painel (ex.: Wi-Fi)
       # --display 0: sempre na tela principal (uma tela virtual aberta, como a do scrcpy, ficava com a tarefa e o toque
@@ -1173,7 +1237,7 @@ sys.exit(0 if d.get("codigo_de_saida", 0) == 0 else 1)
         fi
         if no_ar; then echo "Servidor do celular (127.0.0.1:$P; no PC pelo adb na mesma porta): ligado"
         else echo "O servidor nao subiu (veja ~/.cache/cel-servidor.log). Servidor do celular: desligado"; exit 1; fi ;;
-      desligar) rm -f "$MARCA"; mata_meu; sleep 1
+      desligar) rm -f "$MARCA" "$HOME/.cache/cel-servidor-pausado"; mata_meu; sleep 1  # 05/12: desligar a mao tira a pausa (nao religa sozinho)
         if no_ar; then echo "O servidor no ar nao foi ligado pelo cel (reserva de um Univo aberto?): ficou como estava. Servidor do celular (127.0.0.1:$P): ligado"
         else echo "Servidor do celular: desligado"; fi ;;
       status) if no_ar; then echo "Servidor do celular (127.0.0.1:$P): ligado"; else echo "Servidor do celular: desligado"; fi ;;
@@ -1188,12 +1252,22 @@ sys.exit(0 if d.get("codigo_de_saida", 0) == 0 else 1)
         # 127.0.0.1 e sem senha, qualquer que seja o sshd_config
         [ -e "$HOME/.cache/cel-ssh-desligado" ] || pgrep -x sshd >/dev/null 2>&1 || sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no
         rm -f "$HOME/.cache/cel-pc-url"
-        if [ -f "$HOME/.cache/cel-servidor-manter" ] && \
+        atualiza_redes_do_pc || true   # pela Tailscale ou pelo cabo; sem PC, vale a lista guardada
+        # 05/12/2026 (Rafael): o servidor so fica ligado NA MESMA REDE do PC. Saiu: desliga e marca "pausado"; voltou: religa.
+        PAUSA="$HOME/.cache/cel-servidor-pausado"
+        if [ -f "$HOME/.cache/cel-servidor-manter" ] && ! mesma_rede_do_pc; then
+          "$0" servidor desligar >/dev/null 2>&1 || true
+          : > "$PAUSA"; echo "servidor: pausado (fora da rede do PC)"
+        elif [ -f "$PAUSA" ] && mesma_rede_do_pc; then
+          rm -f "$PAUSA"; ( setsid nohup "$0" servidor ligar >/dev/null 2>&1 </dev/null & ); echo "servidor: religado (de volta a rede do PC)"
+        elif [ -f "$HOME/.cache/cel-servidor-manter" ] && \
            [ "$(curl -s -o /dev/null -w '%{http_code}' -m 3 http://127.0.0.1:20129/api/monitoring/health 2>/dev/null)" != 200 ]; then
           ( setsid nohup "$0" servidor ligar >/dev/null 2>&1 </dev/null & )
         fi
         echo "rede: ligado" ;;
-      *) echo "Use: cel rede mudou (o app Botoes chama a cada troca de rede)"; exit 2 ;;
+      local) [ "${3:-}" = "--sem-atualizar" ] || atualiza_redes_do_pc || true
+        if mesma_rede_do_pc; then echo "Mesma rede do PC: sim"; else echo "Mesma rede do PC: nao"; exit 1; fi ;;
+      *) echo "Use: cel rede mudou|local (mudou: o app Botoes chama a cada troca de rede; local: esta na rede do PC?)"; exit 2 ;;
     esac ;;
   ssh) # 29/11/2026: o SSH do celular (sshd so em 127.0.0.1:8022, em segundo plano, fora da aba da IA; o PC entra pelo adb
     # por qualquer via). Ultima linha: "SSH do celular...: ligado|desligado".
@@ -1214,7 +1288,7 @@ sys.exit(0 if d.get("codigo_de_saida", 0) == 0 else 1)
     # conexao TCP (nada e enviado, nada muda). Rode de novo em outra rede (dados moveis, hotspot) para completar a matriz.
     # Enderecos: CEL_VIAS_TS (Tailscale), CEL_VIAS_CABO (o PC no cabo da rede/DMZ); 127.0.0.1 = cabo USB (so com adb reverse).
     # Registro: ~/.cache/cel-vias.log (uma linha por rodada, sem nome de rede).
-    VTS="${CEL_VIAS_TS:-100.64.0.1}"; VCABO="${CEL_VIAS_CABO:-10.0.20.100}"
+    VTS="${CEL_VIAS_TS:-100.64.0.1}"; VCABO="${CEL_VIAS_CABO:-10.0.10.1}"  # 05/12: o PC e o portao da DMZ (configurar-como-root-dmz.sh)
     porta_abre() { timeout 3 bash -c ": </dev/tcp/$1/$2" 2>/dev/null; }
     redes=""
     for i in /sys/class/net/*; do

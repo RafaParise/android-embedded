@@ -28,7 +28,7 @@ def conf(lp, tmp_path, monkeypatch, **extra):
 
 def test_na_dmz_manda_tambem_ao_pc_na_rede_do_cabo(lp, tmp_path, monkeypatch):
     c = lp.com_dmz(conf(lp, tmp_path, monkeypatch), "10.0.10.50")
-    assert c["alvos"][0][1] == ["10.0.20.100", "192.168.1.40"]
+    assert c["alvos"][0][1] == ["10.0.10.1", "192.168.1.40"]
 
 
 def test_no_wifi_de_casa_fica_so_o_que_o_json_diz(lp, tmp_path, monkeypatch):

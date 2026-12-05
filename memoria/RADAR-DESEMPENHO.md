@@ -98,3 +98,31 @@ Fontes:
 - [Provável] github.com/gloeyisk/universal-gms-doze, README;
 - [Provável] github.com/Aatricks/android-battery-optimization, README (perfis safe, experimental e Samsung);
 - [Palpite] para FDE.AI, YAKT e Dex2OAT: só changelogs e READMEs, sem ler o código dos módulos.
+
+## Opções do desenvolvedor: revisão de 03/12/2026 (pedido do Rafael: "a melhor configuração para desempenho e rede")
+- O menu fica ESCONDIDO (`development_settings_enabled=0`, gov.br); tudo se aplica por `settings`, sem abrir o menu.
+- Já no melhor valor (medido/decidido antes, não mexer): animações 0 (as 3 escalas), `mobile_data_always_on=0` (bateria; a troca
+  Wi-Fi→dados leva ~1 s a mais), `show_touches=1` (do script que ele mandou seguir), Wi-Fi alto desempenho pelo `tela-apagada.py`.
+- Novo: `tether_offload_disabled=1` (hotspot dos professores pela VPN; o A12 não tem offload de hardware: "Offload HALs not started").
+- Rejeitados (ver seção 3): `speed` (medido PIOR), Vulkan/hwui, `wm size`, "Permanecer ativo", limite de processos em segundo plano
+  (mata Termux, Tailscale e o guarda `saida`), "Forçar 4x MSAA" (GPU GE8320 mais quente e mais lenta), "Não manter atividades".
+- 03/12 ~21:50: `cmd power set-fixed-performance-mode-enabled true` (o "modo desempenho" do Android, sem root) **NÃO muda nada**
+  [Certo: medido, 3 rodadas alternadas, conta de 6 milhões no Python do Termux: desligado 7,96/7,99/7,95 s, ligado 8,25/8,03/7,91 s].
+  Próximo a medir (precisa de root = toque do Rafael): governador `performance` nas policies 0 e 4 (disponíveis: conservative,
+  powersave, performance, schedutil), só sob demanda e com desligar automático.
+
+## Com root: medida de 05/12/2026 ~13:00 (janela de root do Rafael; módulo a12-embeeded, todas as chaves seguem 0)
+[Certo: lido como root no A12, 3,8 GB de RAM, PC no cabo, OmniRoute do botão Servidor ligado]
+- Escalonador do eMMC já é `mq-deadline` e o governador já é `schedutil` (policy0 e 4): as chaves ESCALONADOR e GOVERNADOR
+  só repetiriam o valor do kernel. Ficam 0.
+- zram 4 GiB em lz4: 2,3 GB de páginas guardadas em 0,6 GB (4:1). Pressão de memória (PSI) `some avg300=0,17%`; CPU 0,89%;
+  E/S 0,56%. A memória quase não trava, então o zstd (comprime ~25% mais e gasta mais CPU a cada leitura da troca, num
+  Helio P35) liberaria ~150 MB sem ganho que se sinta. ZRAM fica 0 (lz4). swappiness 160 (o da Samsung, feito para zram) fica.
+- Maior consumo: OmniRoute do botão Servidor (368 MB + node 72 MB, de propósito); depois system_server 222, Lawnchair 195,
+  Google Maps 183 (em segundo plano: liberado para a viagem), GMS 151+126, SystemUI 128. Nada estranho.
+- CALOR_SDHMS segue 0: tirar a proteção térmica da Samsung é risco de bateria/tela no sol; só com o "sim" dele e um teste
+  de viagem com o aviso de calor do `cel viagem`.
+- Fontes com o nome interno de cada família: desnecessário. O Android acha a fonte pelo `fonts.xml` (arquivo), não pelo nome
+  interno; só o Gecko (Fennec) olha o nome, e já foi resolvido pelo `about:config` (Univo 5x7). Nada a gravar no tema-retro.
+- Conclusão: com root, o teto de desempenho do A12 neste uso já está no kernel padrão. Ganho real só vem de tirar carga
+  (o modo Servidor desligado longe do PC já faz isso sozinho; ver PEDIDOS-05-12 item E).

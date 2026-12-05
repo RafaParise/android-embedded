@@ -14,7 +14,7 @@ firmware assinado. Celular que nem liga: primeiro o firmware original da Samsung
 Conexao (12/11/2026): cabo, Wi-Fi ou dados moveis (Tailscale, porta 5555), trocando sozinha no meio; comando que perde a
 conexao reconecta e repete; pelos dados moveis, mandar ou trazer arquivos pede confirmacao (gasta a franquia).
 
-Fica fora do git e do Drive: C:\\Users\\passo\\Backups\\A12-copia (tem SMS, contatos e chamadas; o script nunca os imprime).
+Fica fora do git e do Drive: C:\\Users\\<usuario>\\Backups\\A12-copia (tem SMS, contatos e chamadas; o script nunca os imprime).
 A restauracao nunca apaga arquivo do celular, nem app instalado fora da copia.
 """
 import argparse

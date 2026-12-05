@@ -1,0 +1,3 @@
+# a12-firewall: um pacote por linha; o app perde a internet PROPRIA (o que ele encaminha continua).
+# VPN Hotspot (be.mygod.vpnhotspot): a versao do GitHub traz Firebase Analytics e Crashlytics; nao precisa de internet.
+be.mygod.vpnhotspot

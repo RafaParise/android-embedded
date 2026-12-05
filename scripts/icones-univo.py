@@ -49,13 +49,13 @@ def exportar():
     if rc != 0:
         print("Falhou o pedido ao celular: " + s[-200:])
         return 1
-    for _ in range(30):
+    for _ in range(90):
         time.sleep(1)
         rc, s = adb("shell", "ls " + NO_CELULAR + "/indice.tsv 2>/dev/null")
         if "indice.tsv" in s:
             break
     else:
-        print("O celular nao terminou os icones em 30 s.")
+        print("O celular nao terminou os icones em 90 s.")
         return 1
     ORIG.mkdir(parents=True, exist_ok=True)
     rc, s = adb("pull", NO_CELULAR + "/.", str(ORIG), limite=300)
@@ -270,19 +270,32 @@ def pacote():
     if obra.exists():
         shutil.rmtree(obra)
     (obra / "res" / "drawable-nodpi").mkdir(parents=True)
+    (obra / "res" / "drawable").mkdir(parents=True)
+    import icones_desenho  # 03/12/2026: app com desenho por codigo vai como VETOR (nitido no tamanho exato do launcher)
+    vetores = 0
     (obra / "res" / "xml").mkdir(parents=True)
-    itens = []
+    itens, relogios = [], []
     for linha in indice.read_text(encoding="utf-8").splitlines():
         partes = linha.split("\t")
         if len(partes) < 2 or not (UNIVO / partes[1]).exists():
             continue
         comp, arq = partes[0], partes[1]
         nome = "m_" + re.sub(r"[^a-z0-9_]", "_", comp.lower())[:90]
-        shutil.copyfile(UNIVO / arq, obra / "res" / "drawable-nodpi" / (nome + ".png"))
         pacote_, atividade = comp.split("/", 1)
+        if pacote_ in icones_desenho.RELOGIOS:  # 04/12/2026: relogio com ponteiros que acompanham a hora do celular
+            for arquivo, xml in icones_desenho.relogio_dinamico(nome).items():
+                (obra / "res" / "drawable" / arquivo).write_text(xml, encoding="utf-8")
+            relogios.append(nome)
+            vetores += 1
+        elif pacote_ in icones_desenho.ICONES:
+            (obra / "res" / "drawable" / (nome + ".xml")).write_text(icones_desenho.vetor(pacote_), encoding="utf-8")
+            vetores += 1
+        else:
+            shutil.copyfile(UNIVO / arq, obra / "res" / "drawable-nodpi" / (nome + ".png"))
         itens.append((f"ComponentInfo{{{pacote_}/{atividade}}}", nome))
     filtro = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n" + "".join(
-        f"    <item component=\"{c}\" drawable=\"{d}\" />\n" for c, d in itens) + "</resources>\n"
+        f"    <item component=\"{c}\" drawable=\"{d}\" />\n" for c, d in itens) + "".join(
+        icones_desenho.linha_relogio(n) for n in relogios) + "</resources>\n"
     (obra / "res" / "xml" / "appfilter.xml").write_text(filtro, encoding="utf-8")
     (obra / "assets").mkdir()
     (obra / "assets" / "appfilter.xml").write_text(filtro, encoding="utf-8")
@@ -303,11 +316,11 @@ def pacote():
             raise SystemExit("falhou: " + " ".join(map(str, cmd[:2])) + "\n" + (p.stdout or "") + (p.stderr or ""))
     roda([aapt2, "compile", "--dir", obra / "res", "-o", obra / "res.zip"])
     roda([aapt2, "link", "-o", obra / "cru.apk", "-I", android_jar, "--manifest", obra / "AndroidManifest.xml", "-A", obra / "assets",
-          "--min-sdk-version", "26", "--target-sdk-version", "31", "--version-code", "1", "--version-name", "1.0", obra / "res.zip"])
+          "--min-sdk-version", "26", "--target-sdk-version", "31", "--version-code", str(int(time.time() // 60)), "--version-name", time.strftime("%Y.%m.%d"), obra / "res.zip"])
     roda([zipalign, "-f", "4", obra / "cru.apk", obra / "alinhado.apk"])
     saida = PASTA / "icones-Univo.apk"
     roda([java, "-jar", apksigner, "sign", "--ks", chave, "--ks-key-alias", "papel", "--ks-pass", "file:" + str(senha), "--out", saida, obra / "alinhado.apk"])
-    print(f"Pacote de icones: {saida} ({saida.stat().st_size // 1024} KB, {len(itens)} apps). Instalar: adb install -r \"{saida}\"")
+    print(f"Pacote de icones: {saida} ({saida.stat().st_size // 1024} KB, {len(itens)} apps, {vetores} em vetor). Instalar: adb install -r \"{saida}\"")
     (PASTA / "pacote.json").write_text(json.dumps({"apps": len(itens)}), encoding="utf-8")
     return 0
 

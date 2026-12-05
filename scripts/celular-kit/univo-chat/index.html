@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Univo</title>
+<style>
+@font-face { font-family: Univo; src: url(/fonte.ttf); }
+:root { --azul: #0078D4; --cinza: #909090; }
+* { box-sizing: border-box; border-radius: 0 !important; }
+html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 18px Univo, monospace; }
+body { display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 2px solid var(--azul); }
+header b { color: var(--azul); font-size: 22px; flex: 1; }
+button, label.botao { background: #000; color: #fff; border: 2px solid var(--azul); font: inherit; padding: 4px 10px; cursor: pointer; }
+button:active, label.botao:active { background: var(--azul); }
+#estado { color: var(--cinza); font-size: 14px; }
+#lista { display: none; position: absolute; top: 46px; left: 0; bottom: 0; width: min(85vw, 420px); background: #000;
+         border-right: 2px solid var(--azul); overflow-y: auto; z-index: 2; }
+#lista.aberta { display: block; }
+#lista div { padding: 10px; border-bottom: 1px solid #222; display: flex; gap: 6px; }
+#lista div span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#conversa { flex: 1; overflow-y: auto; padding: 8px; }
+.msg { margin: 8px 0; padding: 8px; border: 2px solid #222; white-space: pre-wrap; word-wrap: break-word; }
+.rafael { border-color: var(--cinza); margin-left: 12%; }
+.univo { border-color: var(--azul); margin-right: 6%; }
+.quem { color: var(--azul); font-size: 14px; display: block; margin-bottom: 4px; }
+.rafael .quem { color: var(--cinza); }
+pre { background: #0a0a0a; border: 1px solid var(--azul); padding: 6px; overflow-x: auto; white-space: pre; }
+.anexo { display: block; margin-top: 6px; color: var(--azul); }
+.anexo img, .anexo video { max-width: 100%; max-height: 260px; image-rendering: pixelated; border: 1px solid var(--azul); }
+footer { border-top: 2px solid var(--azul); padding: 6px; display: flex; gap: 6px; align-items: flex-end; }
+textarea { flex: 1; min-height: 44px; max-height: 160px; background: #000; color: #fff; border: 2px solid var(--cinza); font: inherit; padding: 6px; resize: none; }
+#escolhidos { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
+.chip { border: 1px solid var(--azul); padding: 2px 6px; font-size: 14px; display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 60vw; }
+.chip img { width: 32px; height: 32px; object-fit: cover; image-rendering: pixelated; }
+.chip button { padding: 0 6px; border-width: 1px; }
+#menuAnexo { display: none; position: absolute; bottom: 64px; left: 6px; background: #000; border: 2px solid var(--azul); z-index: 3; }
+#menuAnexo.aberto { display: block; }
+#menuAnexo button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #222; padding: 10px 14px; }
+.clipe { width: 20px; height: 20px; image-rendering: pixelated; vertical-align: middle; }
+#aviso { color: var(--cinza); font-size: 12px; text-align: center; padding: 2px; }
+.pensando { color: var(--cinza); }
+</style>
+</head>
+<body>
+<header>
+  <button id="bLista" title="Conversas">&#9776;</button>
+  <b>Univo</b>
+  <span id="estado">...</span>
+  <button id="bNova" title="Nova conversa">+</button>
+</header>
+<div id="lista"></div>
+<div id="conversa"></div>
+<div id="escolhidos"></div>
+<div id="menuAnexo">
+  <button data-aceita="image/*">Foto ou imagem da galeria</button>
+  <button data-aceita="video/*">Vídeo da galeria</button>
+  <button data-aceita=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt,.csv,.md,.rtf">Documento (PDF, Word, Excel, PowerPoint...)</button>
+  <button data-aceita="audio/*">Áudio</button>
+  <button data-aceita="*/*">Código ou qualquer arquivo</button>
+  <button data-aceita="image/*" data-camera="1">Tirar foto agora</button>
+  <button data-aceita="video/*" data-camera="1">Gravar vídeo agora</button>
+</div>
+<footer>
+  <button id="bAnexar" title="Anexar"><svg class="clipe" viewBox="0 0 10 10" shape-rendering="crispEdges" fill="currentColor">
+    <path d="M4,0h1v1h-1zM5,0h1v1h-1zM6,0h1v1h-1zM3,1h1v1h-1zM7,1h1v1h-1zM3,2h1v1h-1zM5,2h1v1h-1zM7,2h1v1h-1zM3,3h1v1h-1zM5,3h1v1h-1zM7,3h1v1h-1zM3,4h1v1h-1zM5,4h1v1h-1zM7,4h1v1h-1zM3,5h1v1h-1zM5,5h1v1h-1zM7,5h1v1h-1zM3,6h1v1h-1zM5,6h1v1h-1zM7,6h1v1h-1zM3,7h1v1h-1zM5,7h1v1h-1zM7,7h1v1h-1zM3,8h1v1h-1zM7,8h1v1h-1zM4,9h1v1h-1zM5,9h1v1h-1zM6,9h1v1h-1z"/></svg></button>
+  <input id="arquivos" type="file" multiple hidden>
+  <textarea id="texto" placeholder="Fale com o Univo..."></textarea>
+  <button id="bEnviar">&#9654;</button>
+</footer>
+<div id="aviso">Sem nome ou nota de aluno aqui: o texto vai a provedores de IA.</div>
+<script>
+"use strict";
+const H = { "X-Univo": "1" };
+let atual = 0, escolhidos = [], ocupado = false;
+const $ = (id) => document.getElementById(id);
+
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function formatar(t) {
+  // blocos ``` viram <pre>; o resto e texto puro (sem HTML do modelo)
+  return String(t).split(/```/).map((p, i) => i % 2 ? "<pre>" + esc(p.replace(/^[a-zA-Z0-9_+-]*\n/, "")) + "</pre>" : esc(p)).join("");
+}
+async function api(caminho, corpo) {
+  const op = corpo ? { method: "POST", headers: { ...H, "Content-Type": "application/json" }, body: JSON.stringify(corpo) } : { headers: H };
+  const r = await fetch(caminho, op);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || ("HTTP " + r.status));
+  return r.json();
+}
+async function anexoVisivel(mid, a) {
+  const el = document.createElement("span");
+  el.className = "anexo";
+  el.textContent = "[" + a.nome + "]";
+  if (/^(image|video|audio)\//.test(a.tipo || "")) {
+    try {
+      const r = await fetch("/api/arquivo?m=" + mid + "&n=" + encodeURIComponent(a.nome), { headers: H });
+      const url = URL.createObjectURL(await r.blob());
+      const tag = a.tipo.startsWith("image/") ? "img" : a.tipo.startsWith("video/") ? "video" : "audio";
+      const m = document.createElement(tag);
+      m.src = url;
+      if (tag !== "img") m.controls = true;
+      el.textContent = "";
+      el.appendChild(m);
+    } catch (e) { /* fica o nome */ }
+  }
+  return el;
+}
+async function mostrar(m) {
+  const d = document.createElement("div");
+  d.className = "msg " + (m.papel === "univo" ? "univo" : "rafael");
+  const quem = m.papel === "univo" ? "Univo" + (m.cerebro ? " (" + m.cerebro + ")" : "") : "Rafael";
+  d.innerHTML = '<span class="quem">' + esc(quem) + "</span>" + formatar(m.texto || "");
+  for (const a of m.anexos || []) d.appendChild(await anexoVisivel(m.id, a));
+  $("conversa").appendChild(d);
+  $("conversa").scrollTop = $("conversa").scrollHeight;
+  return d;
+}
+async function abrir(id) {
+  atual = id;
+  $("lista").classList.remove("aberta");
+  $("conversa").innerHTML = "";
+  if (!id) return;
+  const c = await api("/api/conversa?id=" + id);
+  for (const m of c.mensagens) await mostrar(m);
+}
+async function lista() {
+  const l = await api("/api/conversas");
+  const el = $("lista");
+  el.innerHTML = "";
+  if (!l.length) el.innerHTML = "<div><span>Nenhuma conversa ainda.</span></div>";
+  for (const c of l) {
+    const d = document.createElement("div");
+    d.innerHTML = "<span>" + esc(c.titulo || "Conversa") + "</span>";
+    d.querySelector("span").onclick = () => abrir(c.id);
+    const x = document.createElement("button");
+    x.textContent = "x";
+    x.onclick = async () => { if (confirm("Apagar esta conversa?")) { await api("/api/apagar", { id: c.id }); if (atual === c.id) abrir(0); lista(); } };
+    d.appendChild(x);
+    el.appendChild(d);
+  }
+}
+function lerArquivo(f) {
+  if (!(f instanceof File)) return Promise.resolve({ nome: f.nome, tipo: f.tipo || "", dados: f.dados });
+  return new Promise((ok, erro) => {
+    const r = new FileReader();
+    r.onload = () => ok({ nome: f.name, tipo: f.type, dados: String(r.result).split(",")[1] || "" });
+    r.onerror = erro;
+    r.readAsDataURL(f);
+  });
+}
+async function enviar() {
+  if (ocupado) return;
+  const texto = $("texto").value.trim();
+  if (!texto && !escolhidos.length) return;
+  ocupado = true;
+  $("bEnviar").disabled = true;
+  try {
+    const arquivos = [];
+    for (const f of escolhidos) arquivos.push(await lerArquivo(f));
+    await mostrar({ papel: "rafael", texto: texto + (arquivos.length ? "\n[" + arquivos.map((a) => a.nome).join(", ") + "]" : "") });
+    $("texto").value = "";
+    escolhidos = [];
+    mostrarEscolhidos();
+    const p = document.createElement("div");
+    p.className = "msg univo pensando";
+    p.textContent = "Univo pensando...";
+    $("conversa").appendChild(p);
+    $("conversa").scrollTop = $("conversa").scrollHeight;
+    // 05/12: a resposta aparece enquanto o Univo escreve (uma linha JSON por pedaco; a ultima traz o resultado)
+    const resp = await fetch("/api/enviar-fluxo", { method: "POST", headers: { ...H, "Content-Type": "application/json" },
+                                                     body: JSON.stringify({ conversa: atual, texto, arquivos }) });
+    if (!resp.ok || !resp.body) throw new Error((await resp.json().catch(() => ({}))).erro || ("HTTP " + resp.status));
+    const leitor = resp.body.getReader(), dec = new TextDecoder();
+    let resto = "", escrito = "", r = null;
+    for (;;) {
+      const { value, done } = await leitor.read();
+      if (done) break;
+      resto += dec.decode(value, { stream: true });
+      let i;
+      while ((i = resto.indexOf("\n")) >= 0) {
+        const l = resto.slice(0, i); resto = resto.slice(i + 1);
+        if (!l.trim()) continue;
+        const ev = JSON.parse(l);
+        if (ev.p) {
+          escrito += ev.p;
+          p.className = "msg univo";
+          p.innerHTML = '<span class="quem">Univo</span>' + formatar(escrito);
+          const c = $("conversa");
+          if (c.scrollHeight - c.scrollTop - c.clientHeight < 120) c.scrollTop = c.scrollHeight;
+        } else if (ev.fim) r = ev.fim;
+      }
+    }
+    if (!r) throw new Error("a conexao com o servidor caiu no meio da resposta");
+    p.remove();
+    atual = r.conversa;
+    await mostrar({ id: r.resposta.id, papel: "univo", texto: r.resposta.texto, cerebro: r.resposta.cerebro });
+  } catch (e) {
+    await mostrar({ papel: "univo", texto: "Erro: " + e.message });
+  } finally {
+    ocupado = false;
+    $("bEnviar").disabled = false;
+    document.querySelectorAll(".pensando").forEach((x) => x.remove());
+  }
+}
+async function estado() {
+  try {
+    const e = await api("/api/estado");
+    $("estado").textContent = e.pc ? "PC" : e.local ? "celular" : e.reserva ? "ligando reserva..." : "sem cerebro";
+  } catch (e) { $("estado").textContent = "servidor fora"; }
+}
+$("bLista").onclick = () => { $("lista").classList.toggle("aberta"); lista(); };
+$("bNova").onclick = () => abrir(0);
+$("bEnviar").onclick = enviar;
+function mostrarEscolhidos() {
+  const el = $("escolhidos");
+  el.innerHTML = "";
+  escolhidos.forEach((f, i) => {
+    const c = document.createElement("div");
+    c.className = "chip";
+    if (/^image\//.test(f.type || f.tipo || "") && f instanceof File) {
+      const im = document.createElement("img");
+      im.src = URL.createObjectURL(f);
+      c.appendChild(im);
+    }
+    const s = document.createElement("span");
+    const tam = f.size != null ? f.size : Math.floor((f.dados || "").length * 3 / 4);
+    s.textContent = (f.name || f.nome) + " (" + (tam > 1048576 ? (tam / 1048576).toFixed(1) + " MB" : Math.ceil(tam / 1024) + " KB") + ")";
+    c.appendChild(s);
+    const x = document.createElement("button");
+    x.textContent = "x";
+    x.title = "Tirar";
+    x.onclick = () => { escolhidos.splice(i, 1); mostrarEscolhidos(); };
+    c.appendChild(x);
+    el.appendChild(c);
+  });
+}
+$("bAnexar").onclick = () => $("menuAnexo").classList.toggle("aberto");
+document.querySelectorAll("#menuAnexo button").forEach((b) => b.onclick = () => {
+  const i = $("arquivos");
+  i.value = "";
+  i.accept = b.dataset.aceita;
+  if (b.dataset.camera) i.setAttribute("capture", "environment"); else i.removeAttribute("capture");
+  $("menuAnexo").classList.remove("aberto");
+  i.click();
+});
+$("arquivos").onchange = (e) => { escolhidos = escolhidos.concat([...e.target.files]); mostrarEscolhidos(); };
+function receberCompartilhados() {  // o que chegou pelo "Compartilhar > Univo" dos outros apps
+  if (!window.UnivoApp) return;
+  try {
+    const txt = UnivoApp.texto();
+    if (txt) $("texto").value = ($("texto").value ? $("texto").value + "\n" : "") + txt;
+    const l = JSON.parse(UnivoApp.compartilhados() || "[]");
+    for (const a of l) {
+      if (a.erro) { mostrar({ papel: "univo", texto: "Nao anexei " + a.nome + ": " + a.erro }); continue; }
+      escolhidos.push(a);
+    }
+    mostrarEscolhidos();
+  } catch (e) { /* sem ponte: navegador comum */ }
+}
+receberCompartilhados();
+$("texto").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlKey) enviar(); });
+estado();
+setInterval(estado, 20000);
+</script>
+</body>
+</html>

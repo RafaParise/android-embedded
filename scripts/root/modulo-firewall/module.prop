@@ -1,0 +1,6 @@
+id=a12-firewall
+name=A12 Firewall por app
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Corta a internet propria dos apps de /data/adb/a12-firewall/apps.txt (cadeia a12emb). Desfazer: remover o modulo e reiniciar.

@@ -49,6 +49,7 @@ EXCLUIR_SCRIPTS = [
     "scripts/reinstalar-nexus.*", "scripts/pc-rdp-senha.*", "scripts/qwen-agente-permitir.cmd",
     "scripts/termux-openpyxl-teste.py", "scripts/termux-pandoc-teste.sh",
     "scripts/celular-kit/papel/papel.apk.idsig", "scripts/celular-kit/tela/tela.dex",
+    "scripts/root/modulo-alfabetico/ordenar.dex",  # 05/12/2026: binario compilado do Ordenar.java (que vai junto)
     "scripts/tests/test_teste_nuvem*", "scripts/tests/test_sync*", "scripts/tests/test_hermes*",
 ]
 # Documentos tecnicos da memoria que valem para qualquer A12 (o diario, ESTADO e DECISOES, nao vai).

@@ -1,0 +1,6 @@
+id=a12-alfabetico
+name=Tela inicial em ordem alfabetica
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Botao Ordem-A-Z (Termux:Widget) e Acao do Magisk: poe os icones do Lawnchair em ordem alfabetica. Desfazer: remover o modulo.

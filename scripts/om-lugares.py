@@ -124,16 +124,16 @@ def valida_kml(caminho):
 
 
 def confere_aparelho(precisa_espaco_kb=0):
-    """Aborta se nao for o A12, se o Organic Maps nao estiver instalado, se a bateria estiver abaixo de 3% sem carregar ou faltar espaco."""
+    """Aborta se nao for o A12, se o Organic Maps nao estiver instalado, se a bateria estiver abaixo de 3% ou faltar espaco."""
     if "SM-A125" not in sh("getprop ro.product.model"):
         sys.exit("ABORTADO: aparelho nao encontrado ou inesperado")
     if f"package:{PACOTE}" not in sh(f"pm list packages {PACOTE}").split():
         sys.exit(f"ABORTADO: {PACOTE} (Organic Maps) nao esta instalado")
     bat = sh("dumpsys battery")
     nivel = re.search(r"level:\s*(\d+)", bat)
-    carregando = re.search(r"(AC|USB|Wireless) powered:\s*true", bat)
-    if not nivel or int(nivel.group(1)) < 3 or not carregando:
-        sys.exit("ABORTADO: bateria abaixo de 3% ou fora do carregador (regra do projeto: 3% e carregando)")
+    # 05/12/2026 (Rafael): "qualquer tipo de instalacao nao precisa estar carregando": so o piso de 3% fica
+    if not nivel or int(nivel.group(1)) < 3:
+        sys.exit("ABORTADO: bateria abaixo de 3% (regra do projeto)")
     if precisa_espaco_kb:
         linhas = sh("df -k /sdcard").splitlines()
         try:

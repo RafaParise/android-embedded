@@ -13,8 +13,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "root" / "modulo-sd" / "sd-gerent
 DIA = 86400
 
 
-@pytest.fixture
-def sd(tmp_path):
+CONCHAS = ["/bin/sh"] + [c for c in ("/home/linuxbrew/.linuxbrew/bin/mksh",) if os.path.exists(c)]   # mksh = conta em 32 bits, como o A12
+
+
+@pytest.fixture(params=CONCHAS, ids=lambda c: c.rsplit("/", 1)[-1])
+def sd(tmp_path, request):
     interna, cartao, dados, bat = (tmp_path / n for n in ("interna", "cartao", "dados", "bat"))
     for d in (interna, cartao, dados, bat):
         d.mkdir()
@@ -37,7 +40,7 @@ def sd(tmp_path):
                "SD_CARTAO": str(cartao), "SD_DADOS": str(dados), "SD_CACHE": str(cache), "SD_BATERIA": str(bat),
                "SD_AGORA": str(agora), "SD_USO_INTERNA": "50", "SD_USO_CARTAO": "50", "SD_TELA_APAGADA": "1"}
         env.update(env_extra or {})
-        p = subprocess.Popen(["/bin/sh", str(SCRIPT), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = subprocess.Popen([request.param, str(SCRIPT), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         saida, _ = p.communicate(timeout=60)
         return p.returncode, saida
 
@@ -95,10 +98,10 @@ def test_ligado_e_carregando_leva_confere_apaga_e_anota(sd):
 ])
 def test_sem_carga_ou_quente_nao_mexe(sd, ajuste, motivo):
     sd.ligar()
-    velho = sd.arquivo("Download/x.pdf", 30)
+    velho = sd.arquivo("Music/x.mp3", 30)
     ajuste(sd)
     rc, s = sd.roda("ciclo")
-    assert motivo in s and velho.exists() and not any(sd.cartao.rglob("x.pdf"))
+    assert motivo in s and velho.exists() and not any(sd.cartao.rglob("x.mp3"))
 
 
 def test_tela_acesa_e_cartao_cheio_nao_mexem(sd):
@@ -119,8 +122,8 @@ def test_cartao_ausente_nao_mexe(sd):
 def test_destino_igual_so_apaga_a_origem_e_desfazer_nao_tira_do_cartao(sd):
     sd.ligar()
     conteudo = b"mesma foto"
-    o = sd.arquivo("Pictures/p.png", 30, conteudo)
-    d = sd.cartao / "Pictures/p.png"
+    o = sd.arquivo("Pictures/WhatsApp/p.png", 30, conteudo)
+    d = sd.cartao / "Pictures/WhatsApp/p.png"
     d.parent.mkdir(parents=True)
     d.write_bytes(conteudo)
     sd.roda("ciclo")
@@ -142,14 +145,14 @@ def test_destino_diferente_ganha_sufixo_e_nada_se_perde(sd):
 
 def test_copia_corrompida_fica_na_interna(sd, tmp_path):
     sd.ligar()
-    o = sd.arquivo("Download/doc.pdf", 30)
+    o = sd.arquivo("Music/doc.mp3", 30)
     falso = tmp_path / "falso"
     falso.mkdir()
     (falso / "cp").write_text('#!/bin/sh\nprintf corrompido > "$2"\n')
     (falso / "cp").chmod(0o755)
     rc, s = sd.roda("ciclo", path_extra=str(falso))
     assert o.exists() and "levou 0 arquivo" in s and "ficaram 1" in s
-    assert not any(sd.cartao.rglob("doc.pdf*")), "nem o parcial fica"
+    assert not any(sd.cartao.rglob("doc.mp3*")), "nem o parcial fica"
     assert "FICOU (conferencia" in (sd.dados / "log").read_text()
 
 
@@ -166,8 +169,8 @@ def test_interna_cheia_leva_mais_cedo(sd):
 def test_escondidos_parciais_e_pastas_escondidas_ficam(sd):
     sd.ligar()
     fica = [sd.arquivo(r, 60) for r in ("DCIM/.thumbnails/t.jpg", "DCIM/Camera/.pending-1-x.jpg", "Download/a.crdownload",
-                                         "Download/b.part", "DCIM/Camera/c.jpg.sdparcial", "Download/.trashed-1-y.pdf")]
-    vai = sd.arquivo("Download/ok.pdf", 60)
+                                         "Music/b.part", "DCIM/Camera/c.jpg.sdparcial", "Music/.trashed-1-y.mp3")]
+    vai = sd.arquivo("Music/ok.mp3", 60)
     sd.roda("ciclo")
     assert all(f.exists() for f in fica) and not vai.exists()
 
@@ -182,12 +185,12 @@ def test_fora_da_lista_nunca_e_tocado(sd):
 
 def test_desfazer_traz_de_volta_conferindo(sd):
     sd.ligar()
-    o = sd.arquivo("Recordings/r.m4a", 30)
+    o = sd.arquivo("Movies/r.mp4", 30)
     soma = md5(o)
     sd.roda("ciclo")
     assert not o.exists()
     rc, s = sd.roda("desfazer")
-    assert "1 arquivo(s) de volta" in s and md5(o) == soma and not (sd.cartao / "Recordings/r.m4a").exists()
+    assert "1 arquivo(s) de volta" in s and md5(o) == soma and not (sd.cartao / "Movies/r.mp4").exists()
     assert "\tdesfeito" in sd.diario()
 
 
@@ -203,9 +206,9 @@ def test_regras_conf_vence_o_padrao(sd):
 def test_limite_de_arquivos_por_ciclo(sd):
     sd.ligar()
     for i in range(5):
-        sd.arquivo(f"Download/{i}.bin", 30)
+        sd.arquivo(f"Music/{i}.mp3", 30)
     rc, s = sd.roda("ciclo", env_extra={"SD_MAX_ARQ": "2"})
-    assert "levou 2 arquivo" in s and len(list((sd.interna / "Download").iterdir())) == 3
+    assert "levou 2 arquivo" in s and len(list((sd.interna / "Music").iterdir())) == 3
 
 
 def test_trava_impede_dois_ciclos(sd):
@@ -233,12 +236,15 @@ def test_lista_da_simulacao_le_as_origens():
     assert sdg.lista_da_simulacao(t) == ["/storage/emulated/0/DCIM/Camera/a b.jpg"]
 
 
-def test_conferir_backup_so_libera_com_o_mesmo_md5():
+def test_conferir_backup_so_libera_com_o_mesmo_md5(tmp_path):
     o1, o2, o3 = (f"/storage/emulated/0/DCIM/Camera/{n}.jpg" for n in "abc")
-    manifesto = {"DCIM/Camera/a.jpg": "1" * 32, "DCIM/Camera/b.jpg": "2" * 32}
-    faltam = sdg.conferir_backup([o1, o2, o3, "/outro/x"], manifesto, {o1: "1" * 32, o2: "9" * 32, o3: "3" * 32})
+    (tmp_path / "arquivos" / "DCIM" / "Camera").mkdir(parents=True)
+    (tmp_path / "arquivos" / "DCIM" / "Camera" / "a.jpg").write_bytes(b"a")
+    ma = hashlib.md5(b"a").hexdigest()
+    manifesto = {"DCIM/Camera/a.jpg": ma, "DCIM/Camera/b.jpg": "2" * 32}
+    faltam = sdg.conferir_backup([o1, o2, o3, "/outro/x"], manifesto, {o1: ma, o2: "9" * 32, o3: "3" * 32}, pasta=tmp_path)
     assert [m for _, m in faltam] == ["md5 do backup diferente do celular", "nao esta no backup do PC", "fora da memoria interna"]
-    assert sdg.conferir_backup([o1], manifesto, {o1: "1" * 32}) == []
+    assert sdg.conferir_backup([o1], manifesto, {o1: ma}, pasta=tmp_path) == []
 
 
 @pytest.mark.parametrize("texto, pode", [("level: 80\nstatus: 2\n", True), ("level: 100\nstatus: 5\n", True),
@@ -253,3 +259,133 @@ def test_modulo_tem_o_que_o_magisk_pede():
     for f in ("service.sh", "sd-gerente.sh", "module.prop"):
         b = (SCRIPT.parent / f).read_bytes()
         assert b"\r" not in b and all(c < 128 for c in b), f
+
+
+def test_sem_carga_so_com_a_autorizacao_do_dia_e_50_por_cento(monkeypatch):
+    monkeypatch.delenv("A12_SEM_CARGA", raising=False)
+    assert not sdg.bateria_ok("level: 95\nstatus: 3\n")[0]
+    monkeypatch.setenv("A12_SEM_CARGA", "2026-12-03")
+    assert sdg.sem_carga_autorizada(95, hoje="2026-12-03") and not sdg.sem_carga_autorizada(49, hoje="2026-12-03")
+    assert not sdg.sem_carga_autorizada(95, hoje="2026-12-04"), "autorizacao de ontem nao vale hoje"
+
+
+# 03/12/2026: no A12 a restauracao pos-root zerou as datas (video de 17/10 com data de 02/12): vale a data do NOME se mais antiga
+def _nome(sd, dias, molde):
+    import datetime
+    d = datetime.date.fromtimestamp(sd.agora) - datetime.timedelta(days=dias)
+    return molde.format(d.strftime("%Y%m%d"))
+
+
+@pytest.mark.parametrize("molde", ["{}_161832.mp4", "Screenshot_{}-204457_e-Titulo.jpg", "IMG-{}-WA0028.jpg", "VID_{}_220000.mp4", "PXL_{}_101010123.jpg"])
+def test_data_do_nome_vence_a_data_restaurada(sd, molde):
+    sd.ligar()
+    velho = sd.arquivo("DCIM/Camera/" + _nome(sd, 47, molde), 0)   # data do arquivo = hoje (restaurado)
+    novo = sd.arquivo("DCIM/Camera/" + _nome(sd, 5, molde), 0)
+    sd.roda("ciclo")
+    assert not velho.exists() and novo.exists(), molde
+
+
+def test_numero_que_nao_e_data_nao_engana(sd):
+    sd.ligar()
+    f = sd.arquivo("Music/pedido_99999999_x.mp3", 0)
+    g = sd.arquivo("Music/nota_20261399.mp3", 0)   # mes 13: nao e data
+    h = sd.arquivo("Music/fatura_20991231.mp3", 0)  # futuro: ignora
+    sd.roda("ciclo")
+    assert f.exists() and g.exists() and h.exists()
+
+
+def test_arquivo_de_3_gb_nao_estoura_a_conta_de_32_bits(sd):
+    """03/12/2026: no A12 o limite de 4 GB em bytes virava 0 (mksh) e nada era levado. Arquivo esparso de 3 GB."""
+    sd.ligar()
+    f = sd.interna / "Movies" / "grande.mp4"
+    f.parent.mkdir(parents=True)
+    with open(f, "wb") as h:
+        h.truncate(3 * 1024 ** 3)
+    t = sd.agora - 30 * DIA
+    os.utime(f, (t, t))
+    rc, s = sd.roda("simular")
+    assert "levaria 1 arquivo(s), 3072 MB" in s
+
+
+def _esparso(caminho, mb, dias, agora):
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with open(caminho, "wb") as h:
+        h.truncate(mb * 1024 * 1024)
+    os.utime(caminho, (agora - dias * DIA, agora - dias * DIA))
+
+
+def test_download_so_leva_arquivo_grande_documento_fica_criptografado(sd):
+    sd.ligar()
+    doc = sd.arquivo("Download/holerite.pdf", 60)
+    _esparso(sd.interna / "Download" / "instalador.iso", 60, 20, sd.agora)
+    sd.roda("ciclo")
+    assert doc.exists() and (sd.cartao / "Download" / "instalador.iso").exists()
+
+
+def test_dashcam_interna_vai_para_dashcam_do_cartao_no_dia_seguinte(sd):
+    sd.ligar()
+    ontem = sd.arquivo("DCIM/OpenCamera/" + _nome(sd, 2, "VID_{}_061318.mp4"), 0)
+    hoje = sd.arquivo("DCIM/OpenCamera/" + _nome(sd, 0, "VID_{}_061318.mp4"), 0)
+    sd.roda("ciclo")
+    assert not ontem.exists() and (sd.cartao / "Dashcam" / ontem.name).exists() and hoje.exists()
+
+
+def test_pictures_do_projeto_e_gravacoes_ficam(sd):
+    sd.ligar()
+    fica = [sd.arquivo(r, 90) for r in ("Pictures/Papel-de-parede/p.png", "Pictures/fundo-terminal.png", "Recordings/ligacao.m4a")]
+    sd.roda("ciclo")
+    assert all(f.exists() for f in fica)
+
+
+def test_conferir_backup_formato_real_do_copia_a12_e_arquivo_presente(tmp_path):
+    """03/12/2026: o arquivos.json do copia-a12 guarda {"pc": caminho, "md5": ...}; e o arquivo TEM de existir no PC com esse md5."""
+    (tmp_path / "arquivos" / "DCIM").mkdir(parents=True)
+    (tmp_path / "arquivos" / "DCIM" / "a.jpg").write_bytes(b"foto")
+    m = hashlib.md5(b"foto").hexdigest()
+    o = "/storage/emulated/0/DCIM/a.jpg"
+    man = {"DCIM/a.jpg": {"pc": "DCIM/a.jpg", "md5": m}}
+    assert sdg.conferir_backup([o], man, {o: m}, pasta=tmp_path) == []
+    (tmp_path / "arquivos" / "DCIM" / "a.jpg").write_bytes(b"outra")
+    assert sdg.conferir_backup([o], man, {o: m}, pasta=tmp_path)[0][1] == "copia no PC diferente (ou corrompida)"
+    (tmp_path / "arquivos" / "DCIM" / "a.jpg").unlink()
+    assert sdg.conferir_backup([o], man, {o: m}, pasta=tmp_path)[0][1] == "arquivo do backup nao existe no PC"
+
+
+def test_avisa_a_galeria_do_destino_e_da_origem(sd, tmp_path):
+    """03/12/2026 no A12: 13 de 14 arquivos levados seguiam na Galeria pelo caminho velho (root grava por baixo do MediaProvider)."""
+    sd.ligar()
+    log = tmp_path / "am.log"
+    am = tmp_path / "content"
+    am.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\n')
+    am.chmod(0o755)
+    o = sd.arquivo("Music/m.mp3", 30)
+    sd.roda("ciclo", env_extra={"SD_CONTENT": str(am)})
+    chamadas = log.read_text()
+    assert f"--arg {sd.cartao}/Music/m.mp3" in chamadas and f"--arg {o}" in chamadas
+    assert "--method scan_file" in chamadas
+    log.write_text("")
+    sd.roda("desfazer", env_extra={"SD_CONTENT": str(am)})
+    assert f"--arg {o}" in log.read_text()
+
+
+def test_log_sem_data_repetida(sd):
+    sd.roda("ciclo")
+    linha = (sd.dados / "log").read_text().splitlines()[-1]
+    assert linha.count(":") == 2 + linha.split(" ", 2)[2].count(":"), linha
+
+
+@pytest.mark.parametrize("hora_utc", [1, 2, 23])
+def test_arquivo_de_hoje_nao_sai_a_noite_no_fuso_de_brasilia(sd, hora_utc):
+    """03/12/2026: das 21h a meia-noite (Brasilia) ja e o dia seguinte em UTC; o arquivo com a data LOCAL de hoje
+    nao pode parecer de ontem (a dashcam saia no mesmo dia)."""
+    import datetime
+    fuso = -3 * 3600
+    agora = int(datetime.datetime(2026, 12, 4, hora_utc, 30, tzinfo=datetime.timezone.utc).timestamp())
+    local_hoje = datetime.datetime.fromtimestamp(agora + fuso, datetime.timezone.utc).strftime("%Y%m%d")
+    local_ontem = datetime.datetime.fromtimestamp(agora + fuso - 2 * 86400, datetime.timezone.utc).strftime("%Y%m%d")
+    sd.ligar()
+    hoje = sd.arquivo(f"DCIM/OpenCamera/VID_{local_hoje}_215500.mp4", 0)
+    velho = sd.arquivo(f"DCIM/OpenCamera/VID_{local_ontem}_215500.mp4", 0)
+    sd.roda("ciclo", env_extra={"SD_AGORA": str(agora), "SD_FUSO": str(fuso)})
+    assert hoje.exists(), "o video de hoje saiu antes da hora"
+    assert not velho.exists() and (sd.cartao / "Dashcam" / velho.name).exists()

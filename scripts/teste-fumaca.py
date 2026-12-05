@@ -29,7 +29,7 @@ APPS = [
     ("ARENA", "io.github.rafaparise.arena", f"monkey -p io.github.rafaparise.arena {L}", "io.github.rafaparise.arena"),
     ("Termux", "com.termux", f"monkey -p com.termux {L}", "com.termux"),
     ("Open Camera", "opencamera", f"monkey -p net.sourceforge.opencamera {L}", "net.sourceforge.opencamera"),
-    ("Organic Maps", "organicmaps", f"monkey -p app.organicmaps {L}", "app.organicmaps"),
+    ("Google Maps", "apps.maps", f"monkey -p com.google.android.apps.maps {L}", "com.google.android.apps.maps"),
     ("Fossify Gallery", "fossify.gallery", f"monkey -p org.fossify.gallery {L}", "org.fossify.gallery"),
     ("Fossify Arquivos", "fossify.filemanager", f"monkey -p org.fossify.filemanager {L}", "org.fossify.filemanager"),
     ("VLC", "videolan", f"monkey -p org.videolan.vlc {L}", "org.videolan.vlc"),
@@ -145,7 +145,7 @@ def main():
             continue
         sh("logcat -c")
         sh(cmd)
-        time.sleep(7 if "organicmaps" in pkg else 4)  # o mapa so desenha (e, se o driver falhar, cai) depois de uns 4 s
+        time.sleep(7 if "apps.maps" in pkg else 4)  # o mapa so desenha (e, se o driver falhar, cai) depois de uns 4 s
         pp = em_primeiro_plano()
         procs = processos_que_cairam()
         proprios = [p for p in procs if esperado in p]

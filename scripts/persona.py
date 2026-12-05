@@ -40,7 +40,7 @@ FONTE_COMPACTA = KIT / "persona" / "UNIVO-PERSONA-COMPACTA.txt"
 SOUL_PADRAO = (Path(_CAMINHO_PC('Projetos', 'univo-windows', 'hermes', 'SOUL.md')), Path("/mnt/c/Projetos/univo-windows/hermes/SOUL.md"))
 
 INICIO = ("<!-- UNIVO-PERSONA:INICIO (fonte: scripts/celular-kit/persona/UNIVO-PERSONA.md da casa-mãe "
-          "C:\\Android Embeeded; mude lá e rode: python scripts\\persona.py sincronizar) -->")
+          "~/Projetos/Android Embeeded; mude lá e rode: python3 scripts/persona.py sincronizar) -->")
 FIM = "<!-- UNIVO-PERSONA:FIM -->"
 INICIO_C = ("# UNIVO-PERSONA-COMPACTA:INICIO (fonte: scripts/celular-kit/persona/UNIVO-PERSONA-COMPACTA.txt; "
             "mude la e rode: python scripts/persona.py sincronizar)")

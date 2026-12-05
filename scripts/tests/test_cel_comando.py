@@ -48,6 +48,8 @@ case "$1" in
         *"settings get global wifi_on"*) [ -f "$FALSO_DIR/sem_wifi" ] && echo 0 || echo 1 ;;
         *"df /data"*) echo "/dev/x 100 50 1000 5% /data" ;;
         *"pgrep -f"*) exit 0 ;;
+        *"historico.log"*) case "$*" in *awk*) awk -F'\t' '$3 != "0"' "$FALSO_DIR/historico.log" 2>/dev/null ;; *) cat "$FALSO_DIR/historico.log" 2>/dev/null ;; esac ;;
+        *"/sys/class/net/eth0"*) [ -f "$FALSO_DIR/sem_eth0" ] && echo 0 || echo 1 ;;
         *"uiautomator dump"*) cat "$FALSO_DIR/tela.xml" 2>/dev/null ;;
         *"isKeyguardShowing"*) [ -f "$FALSO_DIR/bloqueado" ] && echo "isKeyguardShowing=true" ;;
         *"[T]ela escuro"*) [ -f "$FALSO_DIR/escura" ] && echo 4321 ;;
@@ -529,7 +531,7 @@ def test_viagem_iniciar_abre_o_mapa_e_a_camera_em_janela_e_grava_pelo_volume(via
     rc, s = viagem.roda("viagem", "iniciar")
     reg = viagem.cel.registro()
     assert rc == 0 and "Gravando a viagem" in s and "partes de 20 min" in s, s
-    assert reg.index("app.organicmaps") < reg.index("--windowingMode 5 -n net.sourceforge.opencamera")
+    assert reg.index("com.google.android.apps.maps/com.google.android.maps.MapsActivity") < reg.index("--windowingMode 5 -n net.sourceforge.opencamera")
     assert "am task resize 554 1000 140 1510 470" in reg               # canto de cima a direita, deitado (testado 06/11)
     assert reg.index("input tap 1040 178") < reg.index("input keyevent 24")   # foco na barra da janela antes do volume
     assert "notif" in reg and "Parar" in reg and "viagem parar" in reg
@@ -544,7 +546,7 @@ def test_viagem_iniciar_abre_o_mapa_e_a_camera_em_janela_e_grava_pelo_volume(via
 
 def test_viagem_sem_mapa_nao_abre_o_organic_maps(viagem):
     assert viagem.roda("viagem", "iniciar", "--sem-mapa")[0] == 0
-    assert "organicmaps" not in viagem.cel.registro()
+    assert "apps.maps" not in viagem.cel.registro()
     viagem.roda("viagem", "parar")
 
 
@@ -1052,3 +1054,58 @@ def test_cel_sh_comum_continua_passando(cel, cmd):
     _conectado(cel)
     rc, s = cel.roda("sh", cmd)
     assert rc == 0 and f"SHELL {cmd}" in cel.registro(), cmd
+
+
+def test_viagem_com_o_organic_maps(viagem):
+    """05/12/2026 (Rafael): a viagem de carro funciona com os dois mapas; `organic` abre o Organic Maps."""
+    assert viagem.roda("viagem", "iniciar", "organic")[0] == 0
+    reg = viagem.cel.registro()
+    assert "app.organicmaps/.DownloadResourcesActivity" in reg and "apps.maps/com.google" not in reg
+    viagem.roda("viagem", "parar")
+
+
+def test_rede_local_reconhece_a_rede_do_pc_e_confirma_pela_porta(tmp_path):
+    """05/12/2026: o modo servidor so fica ligado na mesma rede do PC; a lista vem da ponte e a porta confirma."""
+    import json, socket, subprocess
+    cel = pathlib.Path(__file__).resolve().parents[1] / "celular-kit" / "bin" / "cel"
+    srv = socket.socket(); srv.bind(("127.0.0.5", 0)); srv.listen(1); porta = srv.getsockname()[1]
+    lista = tmp_path / "redes"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CEL_PC_REDES": str(lista), "CEL_IFS": "lo", "CEL_PC_PORTA_LOCAL": str(porta)}
+    def roda():
+        pr = subprocess.Popen(["/bin/bash", str(cel), "rede", "local", "--sem-atualizar"], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        out, _ = pr.communicate(timeout=30)
+        return types.SimpleNamespace(returncode=pr.returncode, stdout=out, stderr="")
+    lista.write_text(json.dumps({"redes": ["127.0.0.5/8"]}))
+    r = roda(); assert r.returncode == 0 and "sim" in r.stdout, r.stdout + r.stderr
+    lista.write_text(json.dumps({"redes": ["192.168.77.1/24"]}))   # outra rede: fora
+    r = roda(); assert r.returncode == 1 and "nao" in r.stdout
+    srv.close()
+    lista.write_text(json.dumps({"redes": ["127.0.0.5/8"]}))       # mesma faixa, mas o PC nao responde: fora
+    r = roda(); assert r.returncode == 1
+
+
+def test_cabo_sem_adaptador_responde_na_hora_sem_procurar_interruptor(cel):
+    """05/12/2026: o historico dos Botoes mostrou 'cabo: codigo 1' depois de ~25 s sem o adaptador plugado (sem eth0 a
+    Samsung nem mostra o interruptor). Agora o cel so grava a escolha e responde na hora."""
+    _conectado(cel)
+    (cel.dir / "sem_eth0").write_text("")
+    rc, s = cel.roda("cabo", "desligar")
+    assert rc == 0 and "Sem cabo plugado" in s and s.strip().endswith("desligado"), s
+    reg = cel.registro()
+    assert "settings put system eth_disabled 1" in reg and "uiautomator" not in reg and "input tap" not in reg
+    rc, s = cel.roda("cabo", "ligar")
+    assert rc == 0 and s.strip().endswith("ligado") and "settings put system eth_disabled 0" in cel.registro()
+
+
+def test_botoes_historico_e_falhas_mostram_a_frase_da_tela(cel):
+    _conectado(cel)
+    (cel.dir / "historico.log").write_text("2026-12-05 14:39:11\tcabo\t1\tNao achei o interruptor do Ethernet\n"
+                                           "2026-12-05 14:40:00\tlanterna\t0\tLanterna ligada\n")
+    rc, s = cel.roda("botoes", "historico")
+    assert rc == 0 and "FALHA 1" in s and "Nao achei o interruptor" in s and "ok" in s and "Lanterna ligada" in s, s
+    rc, s = cel.roda("botoes", "falhas")
+    assert rc == 0 and "cabo" in s and "lanterna" not in s, s
+    (cel.dir / "historico.log").unlink()
+    rc, s = cel.roda("botoes")
+    assert rc == 0 and "Nenhum registro" in s

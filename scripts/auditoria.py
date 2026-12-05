@@ -42,7 +42,7 @@ FOSS = ["helium314.keyboard", "org.fossify.messages", "org.fossify.clock", "org.
 # com.mattgmg.miracastwidget: DESATIVADO a pedido do Rafael em 05/11 (o A12 nao tem Smart View; a TV e pelo ScreenStream)
 PAPEIS = {"android.app.role.SMS": "org.fossify.messages", "android.app.role.BROWSER": "org.mozilla.fennec_fdroid",
           "android.app.role.HOME": "app.lawnchair", "android.app.role.DIALER": "org.fossify.phone"}
-IME = "com.samsung.android.honeyboard/.service.HoneyBoardService"  # 29/11/2026: o Rafael escolheu o Samsung Keyboard (layout Brasileiro do teclado Dell)
+IME = "helium314.keyboard/.latin.LatinIME"  # 03/12/2026: HeliBoard (sem telemetria) + ABNT2 do Dell pelo modulo a12-teclado; antes Samsung Keyboard
 # Desativados antes do projeto (script antigo do Rafael) ou por troca manual; conhecidos e aceitos
 ESPERADOS_FORA = {"com.samsung.android.messaging": "trocado pelo Fossify Mensagens",
                   "com.samsung.android.dialer": "trocado pelo Fossify Telefone (lote FOSS-telefone, Rafael 05/11; a emergencia fica no telephonyui)",
@@ -301,8 +301,8 @@ def foss(todos, desativados, caminho):
 
 
 def dashcam(todos):
-    s = "Dashcam (Open Camera + Organic Maps)"
-    for p in ("net.sourceforge.opencamera", "app.organicmaps"):
+    s = "Dashcam (Open Camera + Google Maps ou Organic Maps)"  # 05/12/2026: os dois mapas (Rafael)
+    for p in ("net.sourceforge.opencamera", "com.google.android.apps.maps", "app.organicmaps"):
         reg(s, "OK" if p in todos else "FALHA", f"{p} instalado")
     idle = sh("dumpsys deviceidle whitelist")
     for p in ("net.sourceforge.opencamera", "app.organicmaps"):
@@ -329,13 +329,6 @@ def dashcam(todos):
         reg(s, "AVISO", "pasta de gravacao no cartao (Dashcam)",
             f"{quadro}: a pasta Dashcam (era /storage/{UUID_PORTATIL}/Dashcam) so existe com o cartao PORTATIL montado; Dashcam e NewPipe dependiam dele. "
             "Decisao do Rafael (voltar a portatil apaga o cartao); /storage/emulated/0/Dashcam nao e exigida")
-    om = dados_do_app("app.organicmaps")  # os mapas offline ficam nos dados privados do app, nao em Android/data
-    reg(s, "INFO" if om is None or om >= 100 else "AVISO", "mapas do Organic Maps",
-        "dumpsys diskstats sem resposta" if om is None else f"dados do app = {om} MB (abaixo de 100 MB = sem mapa offline: baixar de novo no app)")
-    if portatil:  # os mapas ficam na interna: no SD o Organic Maps pode nao conseguir gravar (memoria/PESQUISA-APPS.md)
-        omc = sh(f"du -sm /storage/{portatil}/Android/data/app.organicmaps/files 2>/dev/null | cut -f1")
-        reg(s, "OK" if (omc or "0").isdigit() and int(omc or 0) < 20 else "AVISO", "mapas do Organic Maps fora do cartao",
-            f"{omc or 0} MB no cartao (devem ficar no armazenamento interno)")
     cod = sh("grep -c 'c2.mtk.avc.encoder' /vendor/etc/media_codecs_c2.xml")
     reg(s, "INFO", "encoder H.264 por hardware", f"{cod} entrada(s); HEVC nao existe neste chip (use H.264)")
 

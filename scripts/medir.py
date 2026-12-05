@@ -26,7 +26,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 APPS = [("Configuracoes", "com.android.settings"), ("ARENA", "io.github.rafaparise.arena"),
         ("Navegador Fennec", "org.mozilla.fennec_fdroid"), ("Chrome", "com.android.chrome"),
         ("Mensagens Fossify", "org.fossify.messages"), ("Galeria Fossify", "org.fossify.gallery"),
-        ("Organic Maps", "app.organicmaps"), ("Gov.br", "br.gov.meugovbr"), ("SED", "br.gov.sp.educacao.sed.android"),
+        ("Google Maps", "com.google.android.apps.maps"), ("Gov.br", "br.gov.meugovbr"), ("SED", "br.gov.sp.educacao.sed.android"),
         ("Telefone Samsung", "com.samsung.android.dialer"), ("Telefone Fossify", "org.fossify.phone"),
         ("Contatos Samsung", "com.samsung.android.app.contacts"), ("Contatos Fossify", "org.fossify.contacts"),
         ("Relogio Samsung", "com.sec.android.app.clockpackage"), ("Relogio Fossify", "org.fossify.clock"),

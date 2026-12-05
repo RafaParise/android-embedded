@@ -13,8 +13,9 @@ $ErrorActionPreference = 'Continue'
 
 # Gemini tem dois formatos: o antigo "AIza..." (39 caracteres) e o novo "AQ.xxxx" (53 caracteres, visto em 01/11/2026 no Google AI Studio).
 $FORMATOS = [ordered]@{ nvidia = '^nvapi-[A-Za-z0-9_\-]{20,}$'; gemini = '^(AIza[0-9A-Za-z_\-]{30,}|AQ\.[A-Za-z0-9_\-]{20,})$'; openrouter = '^sk-or-[A-Za-z0-9_\-]{20,}$' }
-$ssh = 'C:\Program Files\Git\usr\bin\ssh.exe'
-$chaveSsh = Join-Path $env:USERPROFILE '.ssh\a12_termux'
+# Linux (desde 30/11/2026 o PC roda Bazzite): ssh do sistema; Windows: o do Git.
+$ssh = if ($IsLinux) { (Get-Command ssh -ErrorAction SilentlyContinue).Source } else { 'C:\Program Files\Git\usr\bin\ssh.exe' }
+$chaveSsh = [IO.Path]::Combine($HOME, '.ssh', 'a12_termux')
 $script:alvo = ''
 $script:opts = @('-i', $chaveSsh, '-p', '8022', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10')
 $script:cod = 0
@@ -28,7 +29,7 @@ function Preparar {
     $uid = ((& adb shell 'dumpsys package com.termux' 2>&1 | Out-String) -split "`n" | Where-Object { $_ -match '^\s*userId=(\d+)' } | Select-Object -First 1)
     if ($uid -notmatch 'userId=(\d+)') { throw 'nao consegui ler o uid do Termux.' }
     $script:alvo = 'u0_a' + ([int]$Matches[1] - 10000) + '@127.0.0.1'
-    & cmd.exe /c 'adb forward tcp:8022 tcp:8022 >nul 2>&1'
+    & adb forward tcp:8022 tcp:8022 *> $null
 }
 function Celular { # executa no Termux; $Entrada (opcional) vai pela ENTRADA PADRAO do ssh. Devolve a saida (as mensagens do omni-local nunca trazem chave)
     param([string]$Comando, [string]$Entrada = '')

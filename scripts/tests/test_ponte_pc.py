@@ -485,7 +485,7 @@ def test_corpo_grande_e_chunked_sao_recusados_antes_de_ler(api):
 def test_metodo_nao_permitido_e_erro_interno_nao_vazam(api, monkeypatch):
     assert api.chama("DELETE", "/v1/projeto/listar")[0] == 405
     assert api.chama("PUT", "/v1/projeto/listar", "x")[0] == 404
-    monkeypatch.setattr(api.ponte, "projeto_listar", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("C:\\Users\\passo\\segredo.txt")))
+    monkeypatch.setattr(api.ponte, "projeto_listar", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("C:\\Users\\<usuario>\\segredo.txt")))
     s, j, bruto, _ = api.chama("GET", "/v1/projeto/listar")
     assert s == 500 and j == {"erro": "erro interno"} and b"passo" not in bruto
 
@@ -766,3 +766,18 @@ def test_porta_da_prova_ocupada_por_outro_processo_falha_na_subida(mundo):
             mundo.m.cria_servidor(mundo.ponte, TOKEN, 0, porta_prova=ocupada)
     finally:
         dono.close()
+
+
+def test_rede_local_so_redes_privadas_sem_tailscale(mundo):
+    """05/12/2026: o celular pergunta as redes do PC para desligar o modo servidor fora da rede dele."""
+    import json as _json
+    saida = _json.dumps([
+        {"ifname": "lo", "addr_info": [{"local": "127.0.0.1", "prefixlen": 8}]},
+        {"ifname": "enp5s0", "addr_info": [{"local": "10.0.10.1", "prefixlen": 24}, {"local": "10.0.20.100", "prefixlen": 24}]},
+        {"ifname": "wlp4s0", "addr_info": [{"local": "192.168.1.80", "prefixlen": 24}]},
+        {"ifname": "tailscale0", "addr_info": [{"local": "100.64.0.1", "prefixlen": 32}]},
+        {"ifname": "docker0", "addr_info": [{"local": "172.17.0.1", "prefixlen": 16}]},
+        {"ifname": "ppp0", "addr_info": [{"local": "8.8.8.8", "prefixlen": 32}]},
+    ])
+    assert mundo.ponte.rede_local(saida) == {"redes": ["10.0.10.1/24", "10.0.20.100/24", "192.168.1.80/24"]}
+    assert mundo.ponte.rede_local("lixo") == {"redes": []}

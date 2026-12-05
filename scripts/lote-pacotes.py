@@ -17,6 +17,7 @@ import argparse
 import datetime
 import json
 import pathlib
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,9 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 # appsedge: desativado, o "Abrir em tela dividida" dos Recentes falha e o dashcam perde a divisao (teste A/B, 30/10)
 PROTEGIDOS = [r"^com\.android\.", r"^com\.google\.android\.gms", r"webview", r"knox", r"launcher", r"inputmethod",
               r"honeyboard", r"dialer", r"incallui", r"telephony", r"telecom", r"messag", r"contacts", r"systemui",
-              r"^com\.osp\.app\.signin", r"gallery3d", r"myfiles", r"app\.camera", r"^android$", r"appsedge"]
+              r"^com\.osp\.app\.signin", r"gallery3d", r"myfiles", r"app\.camera", r"^android$", r"appsedge",
+              # 04/12/2026: desenha a tela de PIN/padrao dos apps (BiometricPrompt); desligado, o Mercado Pago travou no PIN
+              r"biometrics\.app\.setting"]
 
 
 def sh(cmd, timeout=60):
@@ -42,6 +45,14 @@ def pacotes(flag):
     return {l.split(":", 1)[1].strip() for l in saida.splitlines() if l.startswith("package:")}
 
 
+def sem_carga_autorizada(nivel, hoje=None):
+    """03/12/2026: o Rafael autorizou seguir sem carga ("esta em 97% de bateria pode seguir"). Vale so no DIA escrito em
+    A12_SEM_CARGA=AAAA-MM-DD e com 50% ou mais; sem a variavel, a trava de sempre (3% e carregando)."""
+    import datetime
+    dia = os.environ.get("A12_SEM_CARGA", "")
+    return bool(dia) and dia == (hoje or datetime.date.today().isoformat()) and nivel >= 50
+
+
 def bateria_ok(minimo=3):
     b = sh("dumpsys battery")
     n = re.search(r"level:\s*(\d+)", b)
@@ -51,6 +62,9 @@ def bateria_ok(minimo=3):
     nivel, status = int(n.group(1)), int(s.group(1))
     ligado = status in (2, 5)  # 2 = carregando, 5 = cheia (100% com o cabo ligado nao e "carregando")
     print(f"bateria {nivel}% carregando={ligado}")
+    if not ligado and sem_carga_autorizada(nivel):
+        print("sem carga, mas AUTORIZADO pelo Rafael hoje (A12_SEM_CARGA) e com 50% ou mais")
+        return
     if nivel < minimo or not ligado:
         sys.exit(f"ABORTADO: bateria abaixo de {minimo}% ou sem carregar (portao G1 do PLANO.md)")
 

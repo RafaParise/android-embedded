@@ -1,0 +1,6 @@
+id=a12-liberar-root
+name=Liberar root do Claude por 60 min
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Ao INSTALAR: libera o root do shell (adb, Claude local) por 60 minutos e se marca para sair. Nao fica rodando.

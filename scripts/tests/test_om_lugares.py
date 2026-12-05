@@ -228,16 +228,22 @@ def test_aplicar_sequencia_exata_de_comandos(om, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("bateria", [
     "level: 2\n  USB powered: true",
-    "level: 80\n  AC powered: false\n  USB powered: false\n  Wireless powered: false",
     "",
 ])
-def test_aplicar_aborta_com_bateria_baixa_ou_fora_do_carregador(om, monkeypatch, tmp_path, bateria):
+def test_aplicar_aborta_com_bateria_baixa(om, monkeypatch, tmp_path, bateria):
     falso = com_adb(om, monkeypatch, bateria=bateria)
     p = grava(tmp_path, lugar())
     with pytest.raises(SystemExit) as exc:
         om.importar([str(p)], True, 30, False)
     assert "bateria" in str(exc.value)
     assert not any(c.startswith("adb push") for c in falso.comandos())
+
+
+def test_aplicar_sem_carregador_segue(om, monkeypatch, tmp_path):
+    """05/12/2026 (Rafael): instalacao nao precisa estar carregando; so o piso de 3% fica."""
+    falso = com_adb(om, monkeypatch, bateria="level: 80\n  AC powered: false\n  USB powered: false\n  Wireless powered: false")
+    assert om.importar([str(grava(tmp_path, lugar()))], True, 30, False) == 0
+    assert any(c.startswith("adb push") for c in falso.comandos())
 
 
 def test_aplicar_aceita_exatamente_3_por_cento_carregando(om, monkeypatch, tmp_path):

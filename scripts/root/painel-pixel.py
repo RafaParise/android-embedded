@@ -31,9 +31,10 @@ PKG = "br.embeeded.painel"
 PKG_INICIO = "br.embeeded.inicio"  # data da tela inicial (Lawnchair)
 FONTE = OBRA / "univo.ttf"
 NOMES = re.compile(r"^(tw_ic_ab_(power|search|setting|more)_mtrl$|ic_samsung_sysbar_(back|home|recent)(_dark)?$|sec_quickpannel_wifi_signal_\d$|"
-                   r"quick_panel_icon_|ic_qs_|stat_sys_(wifi|signal|battery|airplane|data_bluetooth|alarm|location|vpn|rotate)|"
-                   # 03/12/2026: setas de atividade, desligar/reiniciar (menu de energia) e X de fechar app (recentes)
-                   r"stat_sys_(data|wifi_signal)_(in|out|inout)$|sec_stat_sys_wifi_signal_lgt_(in|out|inout)$|ic_activity_(up|down)$|"
+                   r"quick_panel_icon_|ic_qs_|"
+                   # 04/12/2026 (Rafael): a barra de status (stat_sys_*, setas de atividade) volta a ser a ORIGINAL da Samsung,
+                   # branca e com os triangulos de subida/descida dela: a bateria nao aceita azul e as setas pixel ficaram feias.
+                   # 03/12/2026: desligar/reiniciar (menu de energia) e X de fechar app (recentes)
                    r"ic_deviceoption_(poweroff|restart)$|ic_sidecover_btn_(power_off|restart)$|dismiss_button_x_mtrl$)")
 GRADE = 24
 SDK = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path.home() / ".local/share/android-sdk")
@@ -271,7 +272,7 @@ def montar(res):
     tamanhos(res, TEXTOS)
     tab = OBRA / "tabelas"
     cores_sysui = cores_univo.trocas((tab / "com.android.systemui.txt").read_text())
-    cores_sysui.update(cores_univo.barra_azul())  # 03/12/2026: o tint da barra manda na cor dos icones de cima (azul)
+    # 04/12/2026 (Rafael): barra de cima BRANCA original; o tint azul dos icones de cima saiu do overlay.
     (res / "values" / "cores.xml").write_text(cores_univo.xml(cores_sysui), encoding="utf-8")
     extras = []
     for nome, alvo, f in (("UnivoAjustes", "com.android.settings", cores_univo.trocas), ("UnivoCores", "android", cores_univo.paleta)):

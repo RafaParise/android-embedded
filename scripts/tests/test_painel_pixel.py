@@ -60,7 +60,24 @@ def test_fonte_univo_tem_o_que_o_painel_escreve():
     assert all(-3 <= y <= 8 and 0 <= x <= 4 for p in ls.values() for x, y in p)
 
 
+def test_barra_de_status_fica_a_original_da_samsung():
+    # 04/12/2026, Rafael: a bateria nao fica azul (desenhada por codigo no SystemUI) -> barra de cima toda no ORIGINAL
+    # (branca) e as setas de subida/descida da Samsung; o overlay so troca o painel de botoes e a navegacao.
+    for n in ("stat_sys_wifi_signal_3", "stat_sys_signal_5level_3", "stat_sys_data_in", "stat_sys_wifi_signal_inout",
+              "sec_stat_sys_wifi_signal_lgt_out", "ic_activity_up", "stat_sys_battery_charge", "stat_sys_alarm", "stat_sys_vpn_ic"):
+        assert not m.NOMES.match(n), n
+    for n in ("quick_panel_icon_wifi_on_004", "ic_qs_bluetooth_on", "sec_quickpannel_wifi_signal_2", "ic_deviceoption_poweroff"):
+        assert m.NOMES.match(n), n
+
+
 def test_botoes_de_navegacao_e_do_cabecalho():
     for n in ("tw_ic_ab_power_mtrl", "tw_ic_ab_setting_mtrl", "ic_samsung_sysbar_home_dark", "sec_quickpannel_wifi_signal_2"):
         assert m.NOMES.match(n) and m.painel_desenho.desenho(n), n
     assert '#fffafafa' in m.vetor({(0, 0): 1}, 4, 4, 24, 24, "#fffafafa")
+
+
+def test_barra_sem_tinta_azul():
+    # 04/12/2026: o azul da barra vinha do tint light_mode_icon_color_* (o desenho nao manda); a barra volta a branca original
+    import cores_univo
+    assert not hasattr(cores_univo, "barra_azul")
+    assert "light_mode_icon_color" not in Path(m.__file__).read_text(encoding="utf-8")

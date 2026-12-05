@@ -373,9 +373,86 @@ def claquete():
     return tri(t, 8, 10, 7, "b")
 
 
-def arena():
-    return T().m(1, 1, """.......aaaa....... .....aaaaaaaa..... ....aabbaabbaa.... ....aabbaabbaa.... ....aaaaaaaaaa.... .....aaaaaaaa.....""").r(
-        8, 8, 4, 3, "c").k(2, 11, 16, 8).t("ARENA"[:1], 8, 12, "b").r(4, 14, 2, 1, "b").r(14, 14, 2, 1, "b")
+def gamesir():  # 03/12/2026: o simbolo da GameSir (G com cabeca de aguia), pedido do Rafael; antes era um controle generico
+    return T().m(0, 0, """.......aaaaaa....... ....aaaaaaaa...b.... ...aaaaaaa....bb..b. ..aaaa......bbbb.bb. .aaa......bbbbbbbb..
+        .aaa....bbbbbbbbbb.. aaa....bbbbbbbbbbbb. aaa...bbbbbbbbppbbbb aaa...bbbbbbbbbbbbbb aaa...bbbbbbbaaaaabb aaa...bbbbbbbbbb..bb
+        aaa....bbbbbbbbb..b. aaa.....bbbbbbbb.aaa .aaa.....bbbbbb.aaa. .aaaa.....bbbbbaaaa. ..aaaa.....bbbaaaa.. ...aaaaaa...aaaaa...
+        ....aaaaaaaaaaaa.... ......aaaaaaaa......""")
+
+
+def vlc():  # 03/12/2026: cone de transito com faixas
+    t = T()
+    for y in range(1, 16):
+        w = 2 + (y * 12) // 15
+        t.r(10 - w // 2 - w % 2, y, w + w % 2, 1, "b" if y % 5 in (3, 4) else "a")
+    return t.k(1, 16, 18, 3, "c")
+
+
+def mercadolivre():  # 03/12/2026: "ML" em traco grosso no oval (o aperto de maos nao cabe legivel; o M da fonte 3x5 vira H)
+    return T().k(0, 3, 20, 14).k(1, 2, 18, 16).m(2, 6, """bb.....bb.bb... bbb...bbb.bb... bbbb.bbbb.bb... bb.bbb.bb.bb...
+        bb..b..bb.bb... bb.....bb.bb... bb.....bb.bbbbb bb.....bb.bbbbb""")
+
+
+def vpnhotspot():  # 03/12/2026: ondas de hotspot com cadeado (o hotspot dos professores pela VPN)
+    t = ondas(T(), 10, 9)
+    for y in range(9, 20):
+        for x in range(4, 16):
+            t.ponto(x, y, "p")
+    return t.q(7, 6, 6, 7, "b").r(6, 10, 8, 8, "b").r(9, 12, 2, 3, "a")
+
+
+def univo_chat():  # 03/12/2026: o app do Univo (balao de conversa com o U grosso)
+    t = T().k(1, 1, 18, 14).r(3, 15, 4, 1).r(3, 16, 3, 1).r(3, 17, 2, 1).r(3, 18, 1, 1)
+    return t.m(6, 3, """bb...bb bb...bb bb...bb bb...bb bb...bb bbb.bbb .bbbbb.""")
+
+
+def arena():  # 05/12/2026 (Rafael: "o icone do ARENA nao esta bom"): controle limpo, direcional, 4 botoes, select/start, punhos
+    return T().m(0, 0, """....................
+....................
+....................
+...cccc......cccc...
+..aaaaaaaaaaaaaaaa..
+.aaaaaaaaaaaaaaaaaa.
+aaaabaaaaaaaaaabaaaa
+aaabbbaaaaaaaabababa
+aaaabaaaccaccaabaaaa
+aaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaa
+aaaaaaa......aaaaaaa
+aaaaaa........aaaaaa
+.aaaaa........aaaaa.
+..aaa..........aaa..""")
+
+
+def mercadopago():  # 05/12/2026: o oval de contorno da marca e o aperto de mao (punho | maos | punho), no fundo azul
+    return T().k(0, 0, 20, 20).m(0, 0, """aaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaa
+aaaaaaabbbbbbaaaaaaa
+aaaabbbaaaaaabbbaaaa
+aaabaaaaaaaaaaaabaaa
+aabaaaaaaaaaaaaaabaa
+abaaaaaaaaaaaaaaaaba
+abaaaaaaabbbbaaaaaba
+ababbabbbbbbbbabbaba
+ababbabbbbbbbbabbaba
+ababbabababbbbabbaba
+abaaaaabbbbbbaaaaaba
+abaaaaaaaaaaaaaaaaba
+aabaaaaaaaaaaaaaabaa
+aaabaaaaaaaaaaaabaaa
+aaaabbbaaaaaabbbaaaa
+aaaaaaabbbbbbaaaaaaa
+aaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaa""")
+
+
+def ordoc():  # 05/12/2026: folha com o canto dobrado para dentro, 3 linhas e o selo de conferido inteiro dentro do icone
+    t = T().r(3, 0, 12, 20).m(11, 0, "bppp .bpp ..bp ...b")
+    for i, w in enumerate((7, 7, 4)):
+        t.r(5, 5 + i * 3, w, 1, "b")
+    t.d(9, 9, 11, "p").d(10, 10, 9, "b")
+    return t.l(12, 14, 13, 15, "a").l(13, 15, 16, 12, "a").l(12, 15, 13, 16, "a").l(13, 16, 16, 13, "a")
 
 
 def radio():
@@ -474,7 +551,36 @@ def santander():
         aaa....aaaaaaaa. aaaa....aaaaaaaa aaaaa....aaaaaaa aaaaaa...aaaaaaa .aaaaaaaaaaaaaa. ..aaaaaaaaaaaa.. ....aaaaaaaa....""").r(3, 17, 14, 2, "b")
 
 
+def pino():  # 05/12/2026: Google Maps = o pino de localizacao (o Organic Maps ja e o mapa dobrado)
+    return T().m(3, 0, """....aaaaaa.... ..aaaaaaaaaa.. .aaaaaaaaaaaa. .aaaaabbaaaaa. aaaaabbbbaaaaa aaaabbbbbbaaaa aaaabbbbbbaaaa
+        aaaaabbbbaaaaa .aaaaabbaaaaa. .aaaaaaaaaaaa. ..aaaaaaaaaa.. ...aaaaaaaa... ....aaaaaa.... .....aaaa.....
+        .....aaaa..... ......aa...... ......aa......""").r(5, 18, 10, 1, "c")
+
+
+def onedrive():  # 05/12/2026: as duas nuvens da marca (atras cinza, na frente azul com borda branca)
+    t = nuvem(T(), 0, 3, "c")
+    return nuvem(nuvem(t, 5, 8, "b").r(6, 13, 13, 2, "b"), 6, 9, "a")
+
+
+def ardp():  # 05/12/2026: aRDP = monitor com o R de remoto (o aFreeRDP e o monitor com < >)
+    return monitor(lambda t: t.t("R", 7, 4, "b", 1).r(3, 10, 14, 1, "c"))
+
+
+def miracast():  # 05/12/2026: o simbolo de transmitir para a TV (tela com o canto aberto + ponto e 2 arcos no canto de baixo)
+    t = T().r(0, 1, 20, 2).r(18, 1, 2, 15).r(11, 14, 9, 2).r(0, 1, 2, 7)
+    for y in range(MIOLO):
+        for x in range(MIOLO):
+            r = ((x + 0.5) ** 2 + (19.5 - y) ** 2) ** 0.5
+            if r <= 3.2 or 5.6 <= r <= 7.6 or 9.6 <= r <= 11.6:
+                t.ponto(x, y, "a")
+    return t
+
+
 ICONES = {
+    "com.google.android.apps.maps": pino,
+    "com.microsoft.skydrive": onedrive,
+    "com.iiordanov.freeaRDP": ardp,
+    "com.mattgmg.miracastwidget": miracast,
     "com.android.settings": engrenagem,
     "com.android.vending": lambda: tri(T(), 2, 0, 19).l(2, 0, 11, 9, "b").l(2, 18, 11, 9, "b"),
     "com.google.android.gm": lambda: T().r(0, 3, 20, 14, "b").r(0, 3, 4, 14).r(16, 3, 4, 14).l(1, 3, 9, 11, "a", 2).l(17, 3, 9, 11, "a", 2).r(4, 14, 12, 3, "p"),
@@ -518,17 +624,17 @@ ICONES = {
     "com.github.android": gato,
     "com.gitlab.mudlej.MjPdfReader": lambda: T().r(2, 0, 16, 20).r(2, 7, 16, 7, "b").t("PDF", 5, 8, "a"),
     "com.google.android.diskusage": pizza,
+    "com.valvesoftware.android.steam.community": lambda: steam(),  # 05/12/2026: o mesmo desenho do Steam do PC (reinstalado pela Play)
     "com.instagram.android": lambda: T().k(0, 0, 20, 20).k(2, 2, 16, 16, "p").d(5, 5, 10, "b").d(7, 7, 6, "p").r(14, 4, 2, 2, "b"),
     "com.junkfood.seal": foca,
     "com.kgurgul.cpuinfo": chip,
     "com.kwai.video": lambda: T().d(2, 0, 8, "a", 4).d(10, 0, 8, "a", 4).k(1, 8, 14, 11).r(5, 11, 6, 5, "b").m(15, 10, "...a .aaa aaaa aaaa aaaa .aaa ...a"),
     "com.limelight": lua,
-    "com.mercadopago.wallet": lambda: T().m(0, 3, """.....aaaaaaaaaa..... ..aaaaaaaaaaaaaaaa.. .aaaaaaaaaaaaaaaaaa. aaaaaaaabbbbaaaaaaaa bbaaabbbbbbbbbaaaabb bbbbbbbbbbbbbbbbbbbb
-        bbbbbbbbbpbbbbbbbbbb abbbbbbbbbpbbbbbbbba aabbbbbpbbbpbbbbbbaa .aaabbbbpbbbpbbbaaa. ..aaaabbbbbbbbaaaa.. .....aaaaaaaaaa....."""),
+    "com.mercadopago.wallet": mercadopago,
     "com.microsoft.office.word": lambda: doc("").m(5, 8, "b..b..b b..b..b b..b..b b.b.b.b b.b.b.b .b...b."),
     "com.microsoft.teams": lambda: pessoa(T(), 7, 2, "c").k(0, 6, 13, 13).t("T", 4, 8, "b", 2),
     "com.odete.samsung": lambda: T().k(0, 3, 20, 14).r(0, 6, 20, 2, "p").t("ITAU", 2, 10, "b"),
-    "com.ordoc.app": lambda: folha(T(), 2, 0, 14, 19, 4).d(9, 9, 11, "p").d(10, 10, 10, "b").l(12, 15, 14, 17, "a").l(14, 17, 17, 13, "a"),
+    "com.ordoc.app": ordoc,
     "com.primety.sodexomobile": lambda: T().d(0, 0, 20).r(5, 3, 1, 5, "b").r(7, 3, 1, 5, "b").r(9, 3, 1, 5, "b").r(5, 7, 5, 2, "b").r(7, 9, 1, 8, "b").m(12, 3, ".bb bbb bbb bbb bbb bbb ..b ..b ..b ..b ..b ..b ..b ..b"),
     "com.puzzlegames.puzzlebrickslegend": tijolos,
     "com.raizen.acelera": concha,
@@ -544,7 +650,11 @@ ICONES = {
     "com.vitastudio.mahjong": mahjong,
     "com.whatsapp": lambda: whats(False),
     "com.whatsapp.w4b": lambda: whats(True),
-    "com.xiaoji.xtouch": controle,
+    "com.xiaoji.xtouch": gamesir,
+    "br.embeeded.univo": univo_chat,
+    "org.videolan.vlc": vlc,
+    "com.mercadolibre": mercadolivre,
+    "be.mygod.vpnhotspot": vpnhotspot,
     "com.zhiliaoapp.musically": tiktok,
     "de.markusfisch.android.binaryeye": alvo_qr,
     "helium314.keyboard": teclado,
@@ -686,6 +796,92 @@ def png(pacote, nome="", escala=ESCALA):
     im = Image.new("RGBA", (LADO, LADO))
     im.putdata([CORES[c] for linha in desenhar(pacote, nome) for c in linha])
     return im.resize((LADO * escala, LADO * escala), Image.NEAREST)
+
+
+def vetor(pacote, nome=""):
+    """O desenho como VectorDrawable do Android (03/12/2026, "por codigo, para ficarem perfeitos"): o PNG de 192 px era
+    reduzido pelo launcher numa escala quebrada e borrava; o vetor e desenhado no tamanho exato. Fundo preto cheio e um
+    caminho por cor, feito de trechos de 1 linha (todos no mesmo sentido: sem fresta entre linhas vizinhas)."""
+    g = desenhar(pacote, nome)
+    trechos = {}
+    for y, linha in enumerate(g):
+        x = 0
+        while x < LADO:
+            c, x0 = linha[x], x
+            while x < LADO and linha[x] == c:
+                x += 1
+            if c != "p":
+                trechos.setdefault(c, []).append(f"M{x0},{y}h{x - x0}v1h-{x - x0}z")
+    cor = lambda c: "#FF%02X%02X%02X" % CORES[c][:3]
+    caminhos = [(cor("p"), f"M0,0h{LADO}v{LADO}h-{LADO}z")] + [(cor(c), "".join(v)) for c, v in trechos.items()]
+    corpo = "".join(f'\n    <path android:fillColor="{c}" android:pathData="{d}"/>' for c, d in caminhos)
+    return ('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp"'
+            f' android:viewportWidth="{LADO}" android:viewportHeight="{LADO}">{corpo}\n</vector>\n')
+
+
+# Relogio com ponteiros (04/12/2026, Rafael: "o icone do relogio deve acompanhar as horas do celular"). O Lawnchair 15 (e o
+# Launcher3) so anima um <dynamic-clock> do appfilter se o desenho for um ICONE ADAPTATIVO cuja frente e um layer-list: a
+# camada hourLayerIndex recebe o nivel hora*60+minuto (0..719) e a minuteLayerIndex o nivel hora*60+minuto tambem, mas
+# girando uma volta por hora. Um <rotate> leva o nivel 0..10000 a fromDegrees..toDegrees, entao:
+#   ponteiro das horas  : 360 graus em 720 niveis -> toDegrees = 360 * 10000 / 720 = 5000
+#   ponteiro dos minutos: 360 graus em  60 niveis -> toDegrees = 360 * 10000 / 60  = 60000
+# Os ponteiros sao desenhados apontando para o 12 (defaultHour=0, defaultMinute=0) e giram em torno do centro (12,12).
+RELOGIOS = {"org.fossify.clock", "com.sec.android.app.clockpackage", "com.google.android.deskclock"}
+GIRO_HORA, GIRO_MINUTO = 5000, 60000
+_PONTEIROS = {"hora": (11, 7, 2, 6), "minuto": (11, 4, 2, 9)}  # x, y, largura, altura na grade de 24 (centro em 12)
+
+
+def _vetor36(caminhos):
+    """Vetor de 108 dp com o desenho de 24 no meio (borda de 6): a area visivel do icone adaptativo e o miolo de 72 dp."""
+    corpo = "".join(f'\n    <path android:fillColor="{c}" android:pathData="{d}"/>' for c, d in caminhos if d)
+    return ('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"'
+            f' android:viewportWidth="36" android:viewportHeight="36">{corpo}\n</vector>\n')
+
+
+def _trechos(g, deslocamento=6):
+    por_cor = {}
+    for y, linha in enumerate(g):
+        x = 0
+        while x < LADO:
+            c, x0 = linha[x], x
+            while x < LADO and linha[x] == c:
+                x += 1
+            if c != "p":
+                por_cor.setdefault(c, []).append(f"M{x0 + deslocamento},{y + deslocamento}h{x - x0}v1h-{x - x0}z")
+    cor = lambda c: "#FF%02X%02X%02X" % CORES[c][:3]
+    return [(cor(c), "".join(v)) for c, v in por_cor.items()]
+
+
+def mostrador():
+    """O relogio() sem os ponteiros (marcas das 12, 3, 6 e 9 e o pino do centro)."""
+    return T().d(0, 0, 20).d(2, 2, 16, "p").r(9, 2, 2, 1).r(9, 17, 2, 1).r(2, 9, 1, 2).r(17, 9, 1, 2).r(9, 9, 2, 2, "b")
+
+
+def relogio_dinamico(nome):
+    """{arquivo.xml: conteudo} do relogio animado: NOME (icone adaptativo), NOME_capas, NOME_mostrador, NOME_hora, NOME_minuto."""
+    g = [["p"] * LADO for _ in range(LADO)]
+    t = mostrador()
+    for j in range(MIOLO):
+        g[j + 2][2:2 + MIOLO] = t.g[j]
+    azul = "#FF%02X%02X%02X" % CORES["b"][:3]
+    arquivos = {f"{nome}_mostrador.xml": _vetor36(_trechos(g))}
+    for p, (x, y, w, h) in _PONTEIROS.items():
+        arquivos[f"{nome}_{p}.xml"] = _vetor36([(azul, f"M{x + 6},{y + 6}h{w}v{h}h-{w}z")])
+    gira = lambda p, graus: (f'    <item><rotate android:drawable="@drawable/{nome}_{p}" android:fromDegrees="0"'
+                             f' android:toDegrees="{graus}" android:pivotX="50%" android:pivotY="50%"/></item>\n')
+    arquivos[f"{nome}_capas.xml"] = ('<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                                     f'    <item android:drawable="@drawable/{nome}_mostrador"/>\n'
+                                     + gira("hora", GIRO_HORA) + gira("minuto", GIRO_MINUTO) + "</layer-list>\n")
+    arquivos[f"{nome}.xml"] = ('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                               '    <background android:drawable="@android:color/black"/>\n'
+                               f'    <foreground android:drawable="@drawable/{nome}_capas"/>\n</adaptive-icon>\n')
+    return arquivos
+
+
+def linha_relogio(nome):
+    """Linha do appfilter que liga o relogio animado (camada 1 = horas, 2 = minutos, sem segundos)."""
+    return (f'    <dynamic-clock drawable="{nome}" hourLayerIndex="1" minuteLayerIndex="2" secondLayerIndex="-1"'
+            ' defaultHour="0" defaultMinute="0" defaultSecond="0" />\n')
 
 
 def no_tamanho(pacote, n):

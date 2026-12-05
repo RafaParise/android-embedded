@@ -31,7 +31,7 @@ import time
 CONF = os.path.expanduser("~/.config/ligar-pc.json")
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
-PC_CABO = "10.0.20.100"        # o PC na rede do cabo (reserva do DHCP do FortiGate, univo-sync)
+PC_CABO = "10.0.10.1"          # 05/12/2026: o PC e o portao da DMZ do cabo (antes 10.0.20.100, atras do FortiGate)
 PC_TAILSCALE = "100.64.0.1"  # o PC na tailnet
 
 

@@ -138,7 +138,7 @@ def test_remover_pula_pacote_ainda_ativo_sem_abortar_o_lote(importa_script, monk
         elif c == "pm list packages -d":
             saida = "" if removido["valor"] else "package:com.sec.android.gallery3d"
         elif c == "pm list packages -e":
-            saida = "package:org.fossify.gallery\npackage:org.fossify.filemanager\npackage:com.brouken.player"
+            saida = "package:org.fossify.gallery\npackage:org.fossify.filemanager\npackage:org.videolan.vlc"
         elif c == "pm uninstall -k --user 0 com.sec.android.gallery3d":
             removido["valor"] = True
             saida = "Success"

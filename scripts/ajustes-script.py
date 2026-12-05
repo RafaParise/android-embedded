@@ -53,8 +53,10 @@ APPOPS = [  # (pacote, operacao, modo)
     ("com.termux", "RUN_IN_BACKGROUND", "ignore"),  # script, Fase 2 Termux: zero consumo ocioso em segundo plano (medido em 02/11: nao impede o guarda `saida` nem o Termux:Boot; ver memoria/CHECKLIST-SCRIPT.md)
     ("net.sourceforge.opencamera", "PICTURE_IN_PICTURE", "allow"),  # Dashcam (ja e o padrao; fica explicito)
     ("app.organicmaps", "PLAY_AUDIO", "allow"),
+    ("com.google.android.apps.maps", "RUN_ANY_IN_BACKGROUND", "allow"),  # 05/12/2026: o Maps navega o dashcam (cel viagem); telemetria fica no AdAway
     # nota do script: repetir a regra em apps sociais e de compras (sem alarme nem estado critico; Instagram nao esta instalado); notificacoes continuam por push
     ("com.shopee.br", "RUN_IN_BACKGROUND", "ignore"),
+    ("com.instagram.android", "RUN_IN_BACKGROUND", "ignore"),  # 05/12/2026: reinstalado pelo Rafael (Play); notificacoes seguem por push
     ("com.valvesoftware.android.steam.community", "RUN_IN_BACKGROUND", "ignore"),
     ("br.com.vivo", "RUN_IN_BACKGROUND", "ignore"),  # Meu Vivo: surto de 94% de CPU por ~90 s em segundo plano (27/10); push continua
     # 20/11: o motor a12m pegou o Meu Vivo 3 vezes no dia a 65-170% de CPU escondido, mesmo com o RUN_IN_BACKGROUND

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """fonte_univo.py - fonte "Univo 5x7" desenhada por CODIGO para a data, a hora e os botoes do A12 (Rafael, 02/12/2026).
 
-  uv run --no-project --managed-python --python 3.13 --with fonttools --with skia-pathops python scripts/root/fonte_univo.py saida.ttf
+  uv run --no-project --managed-python --python 3.13 --with fonttools --with skia-pathops python scripts/root/fonte_univo.py saida.ttf [--mono]
+  --mono = largura fixa (Termux); sem ela, proporcional (sistema, data, hora e botoes)
 Cada letra = 5 colunas de bits (bit 0 em cima; bit 7 = descida). Corpo de 13 celulas: em 13, 26, 39 px cada celula vira 1, 2, 3
 pixels inteiros (por isso o painel usa 26 px). Acentos sao compostos por codigo. Letra que faltar cai na fonte seguinte do Android.
 """
@@ -55,8 +56,11 @@ def letras():
     return r
 
 
-def largura(ch, p):
-    """(deslocamento, avanco em celulas): digitos fixos (a hora nao danca), o resto proporcional."""
+def largura(ch, p, mono=False):
+    """(deslocamento, avanco em celulas): digitos fixos (a hora nao danca), o resto proporcional.
+    mono=True (03/12/2026, Termux): tudo com 6 celulas, o desenho na posicao da tabela (colunas 0 a 4)."""
+    if mono:
+        return 0, 6
     if ch.isdigit() and ch.isascii():
         return 0, 6
     if not p:
@@ -65,7 +69,7 @@ def largura(ch, p):
     return -min(xs), max(xs) - min(xs) + 2
 
 
-def fonte(saida, nome="Univo 5x7"):
+def fonte(saida, nome="Univo 5x7", mono=False):
     import pathops
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -86,7 +90,7 @@ def fonte(saida, nome="Univo 5x7"):
     glifos[".notdef"], met[".notdef"] = glifo({(x, y) for x in range(5) for y in range(7) if x in (0, 4) or y in (0, 6)}, 0), (600, 0)
     for ch, p in letras().items():
         n = f"uni{ord(ch):04X}"
-        dx, av = largura(ch, p)
+        dx, av = largura(ch, p, mono)
         ordem.append(n)
         mapa[ord(ch)] = n
         glifos[n] = glifo(p, dx)
@@ -97,15 +101,18 @@ def fonte(saida, nome="Univo 5x7"):
     fb.setupGlyf(glifos)
     fb.setupHorizontalMetrics({n: (a, glifos[n].xMin if glifos[n].numberOfContours else 0) for n, (a, _) in met.items()})
     fb.setupHorizontalHeader(ascent=ALTO * CEL, descent=-BAIXO * CEL)
-    fb.setupNameTable({"familyName": nome, "styleName": "Regular", "uniqueFontIdentifier": "univo5x7", "fullName": nome, "psName": "Univo5x7-Regular", "version": "1.0"})
+    fb.setupNameTable({"familyName": nome, "styleName": "Regular", "uniqueFontIdentifier": nome.lower().replace(" ", ""), "fullName": nome, "psName": nome.replace(" ", "") + "-Regular", "version": "1.0"})
     fb.setupOS2(sTypoAscender=ALTO * CEL, sTypoDescender=-BAIXO * CEL, sTypoLineGap=0, usWinAscent=ALTO * CEL, usWinDescent=BAIXO * CEL, sxHeight=500, sCapHeight=700)
-    fb.setupPost()
+    fb.setupPost(isFixedPitch=int(mono))
     fb.save(saida)
     print(f"{len(ordem)} letras em {saida}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["--mono"]):
         print(__doc__)
         sys.exit(2)
-    fonte(sys.argv[1])
+    if sys.argv[2:] == ["--mono"]:
+        fonte(sys.argv[1], "Univo 5x7 Mono", mono=True)
+    else:
+        fonte(sys.argv[1])

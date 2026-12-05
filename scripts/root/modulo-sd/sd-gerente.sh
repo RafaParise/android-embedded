@@ -17,7 +17,7 @@ CACHE=${SD_CACHE:-/proc/sys/vm/drop_caches}
 BAT=${SD_BATERIA:-/sys/class/power_supply/battery}
 DIARIO=$DADOS/diario.tsv
 LOG=$DADOS/log
-MAX_BYTES=${SD_MAX_BYTES:-4294967296}   # 4 GB por ciclo
+MAX_KB=${SD_MAX_KB:-4194304}   # 4 GB por ciclo, em KB: o sh do Android (mksh) faz conta em 32 bits; byte passa de 2^31
 MAX_ARQ=${SD_MAX_ARQ:-2000}
 mkdir -p "$DADOS"
 
@@ -58,10 +58,12 @@ pode_rodar() { # motivo de NAO rodar (vazio = pode)
   [ "$(uso_cartao "$c")" -lt 95 ] || { echo "cartao acima de 95%"; return; }
 }
 
-regras() { # pasta_interna|pasta_cartao|idade_dias (arquivo regras.conf vence o padrao)
+regras() { # pasta_interna|pasta_cartao|idade_dias[|tamanho_minimo_KB]  (arquivo regras.conf vence o padrao)
+  # 03/12/2026: o cartao NAO e criptografado (a interna e): documento pessoal e gravacao ficam na interna; Download so o que
+  # passa de 50 MB; Pictures/ tem arquivos do projeto (papel de parede, fundo do Termux, icones): so Pictures/WhatsApp vai.
   if [ -s "$DADOS/regras.conf" ]; then grep -v '^[[:space:]]*#' "$DADOS/regras.conf" | grep '|'; return; fi
-  printf '%s\n' "DCIM/Camera|DCIM/Camera|30" "DCIM/Screenshots|DCIM/Screenshots|30" "Movies|Movies|7" "Music|Music|7" \
-    "Recordings|Recordings|7" "Pictures|Pictures|7" "Download|Download|14"
+  printf '%s\n' "DCIM/OpenCamera|Dashcam|1" "DCIM/Camera|DCIM/Camera|30" "DCIM/Screenshots|DCIM/Screenshots|30" \
+    "Movies|Movies|7" "Music|Music|7" "Pictures/WhatsApp|Pictures/WhatsApp|30" "Download|Download|14|51200"
 }
 idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo
   u=$(uso_interna)
@@ -70,7 +72,38 @@ idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo
   else echo "$1"; fi
 }
 
+dias_civil() { # $1 ano $2 mes $3 dia -> dias desde 1970-01-01 (calendario civil, aritmetica pura: sem depender do date)
+  _cy=$1; _cm=${2#0}; _cdd=${3#0}
+  [ "$_cm" -le 2 ] && _cy=$((_cy - 1))
+  _era=$((_cy / 400)); _yoe=$((_cy - _era * 400)); _mp=$(((_cm + 9) % 12))
+  _doy=$(((153 * _mp + 2) / 5 + _cdd - 1)); _doe=$((_yoe * 365 + _yoe / 4 - _yoe / 100 + _doy))
+  echo $((_era * 146097 + _doe - 719468))
+}
+fuso() { # segundos do fuso do aparelho (Brasilia = -10800); SD_FUSO vence (testes). O nome do arquivo traz a data LOCAL.
+  [ -n "${SD_FUSO:-}" ] && { echo "$SD_FUSO"; return; }
+  _z=$(date +%z 2>/dev/null)
+  case "$_z" in
+    [+-][0-9][0-9][0-9][0-9]) _s=${_z%????}; _h=${_z#?}; _h=${_h%??}; _m=${_z#???}; echo $(( ${_s}1 * (${_h#0} * 3600 + ${_m#0} * 60) )) ;;
+    *) echo 0 ;;
+  esac
+}
+data_do_nome() { # $1 nome do arquivo -> segundos da data escrita no nome (20261017_..., Screenshot_20261102-..., IMG-20240509-WA...)
+  # 03/12/2026: a restauracao pos-root zerou a data dos arquivos do A12; o nome da camera e do WhatsApp guarda a verdadeira
+  for _t in $(printf '%s' "$1" | tr -c '0-9' ' '); do
+    [ ${#_t} -eq 8 ] || continue
+    case $_t in 19*|20*) ;; *) continue ;; esac
+    _a=${_t%????}; _r=${_t#????}; _me=${_r%??}; _di=${_r#??}
+    [ "${_me#0}" -ge 1 ] && [ "${_me#0}" -le 12 ] && [ "${_di#0}" -ge 1 ] && [ "${_di#0}" -le 31 ] || continue
+    _dd=$(dias_civil "$_a" "$_me" "$_di")   # compara em DIAS: segundos de 2038 em diante estouram os 32 bits do mksh
+    # 03/12/2026: "hoje" no fuso do aparelho (em UTC, das 21h a meia-noite o arquivo de hoje parecia de ontem)
+    _f=$(fuso); [ "$_dd" -lt $((($(agora) + _f) / 86400)) ] && { echo $((_dd * 86400 - _f)); return; }
+  done
+}
 md5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+avisa_galeria() { # 03/12/2026: copia e apaga como root passam POR BAIXO do MediaProvider: a Galeria ficava com o caminho velho
+  # scan_file do MediaProvider: sincrono (o broadcast se perdia no A12); arquivo novo entra, arquivo apagado sai da Galeria
+  for _f in "$@"; do ${SD_CONTENT:-content} call --uri content://media/ --method scan_file --arg "$_f" >/dev/null 2>&1; done
+}
 descarta_cache() { sync; echo 3 > "$CACHE" 2>/dev/null; }
 livre_nome() { # destino ocupado por OUTRO conteudo -> nome-sd2.ext, nome-sd3.ext...
   d=$1; n=2; base=${d%.*}; ext=${d##*.}; [ "$base" = "$d" ] && ext="" || ext=".$ext"
@@ -85,6 +118,7 @@ leva() { # $1 origem $2 destino -> 0 levado | 1 ficou (motivo no log)
     descarta_cache
     if [ "$(md5 "$o")" = "$(md5 "$d")" ]; then
       rm -f "$o" && printf '%s\t%s\t%s\t%s\t%s\tja_estava\n' "$(data_txt)" "$o" "$d" "${t0% *}" "$(md5 "$d")" >> "$DIARIO"
+      avisa_galeria "$d" "$o"
       return 0
     fi
     d=$(livre_nome "$d")
@@ -99,6 +133,7 @@ leva() { # $1 origem $2 destino -> 0 levado | 1 ficou (motivo no log)
   mv "$p" "$d" && touch -r "$o" "$d" 2>/dev/null
   rm -f "$o" || { anota "AVISO: copiado e conferido, mas nao apaguei a origem $o"; return 1; }
   printf '%s\t%s\t%s\t%s\t%s\tmovido\n' "$(data_txt)" "$o" "$d" "${t0% *}" "$mo" >> "$DIARIO"
+  avisa_galeria "$d" "$o"
   return 0
 }
 
@@ -107,21 +142,24 @@ passada() { # $1 = 1 leva de verdade | 0 so anota
   [ -n "$c" ] || { echo "0 0 0"; return; }
   agora_s=$(agora)
   regras > "$DADOS/regras.$$"
-  while IFS='|' read -r de para idade; do
+  while IFS='|' read -r de para idade minkb; do
     [ -d "$INTERNA/$de" ] || continue
     id=$(idade_ajustada "$idade"); limite=$((agora_s - id * 86400))
     find "$INTERNA/$de" -type f ! -name '.*' ! -name '*.sdparcial' ! -name '*.tmp' ! -name '*.part' ! -name '*.crdownload' 2>/dev/null > "$lista"
     while IFS= read -r o; do
       case "$o" in */.*) continue ;; esac   # pasta escondida (.thumbnails, .trashed...)
       m=$(stat -c %Y "$o" 2>/dev/null) || continue
+      nm=$(data_do_nome "${o##*/}"); [ -n "$nm" ] && [ "$nm" -lt "$m" ] && m=$nm   # a mais antiga das duas datas
       [ "$m" -le "$limite" ] || continue
-      [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$MAX_BYTES" ] || break 2
-      s=$(stat -c %s "$o"); rel=${o#"$INTERNA/$de"}; d="$c/$para$rel"
+      [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$MAX_KB" ] || break 2
+      s=$(stat -c %s "$o"); k=$(echo "$s" | awk '{printf "%d", ($1 + 1023) / 1024}')
+      [ -n "$minkb" ] && [ "$k" -lt "$minkb" ] && continue
+      rel=${o#"$INTERNA/$de"}; d="$c/$para$rel"
       if [ "$real" = 1 ]; then
         carregando || { anota "parou no meio: tirou da carga"; break 2; }
-        if leva "$o" "$d"; then n=$((n + 1)); b=$((b + s)); else f=$((f + 1)); fi
+        if leva "$o" "$d"; then n=$((n + 1)); b=$((b + k)); else f=$((f + 1)); fi
       else
-        echo "levaria: $o -> $d ($s bytes, regra $de: $id dias)" >> "$DADOS/simulacao"; n=$((n + 1)); b=$((b + s))
+        echo "levaria: $o -> $d ($s bytes, regra $de: $id dias)" >> "$DADOS/simulacao"; n=$((n + 1)); b=$((b + k))
       fi
     done < "$lista"
   done < "$DADOS/regras.$$"
@@ -137,15 +175,15 @@ ciclo() { # $1 = forca simular (1)
     # shellcheck disable=SC2046 # passada devolve tres numeros: separar e de proposito
     set -- $(passada 0)
     [ -n "$(cartao)" ] || set -- 0 0 0
-    r="$(data_txt) SIMULACAO$([ -n "$(cartao)" ] || echo " (cartao NAO montado)"): levaria $1 arquivo(s), $(( $2 / 1048576 )) MB (lista: $DADOS/simulacao)"
+    r="$(data_txt) SIMULACAO$([ -n "$(cartao)" ] || echo " (cartao NAO montado)"): levaria $1 arquivo(s), $(( $2 / 1024 )) MB (lista: $DADOS/simulacao)"
   else
     motivo=$(pode_rodar)
     if [ -n "$motivo" ]; then r="$(data_txt) nao rodou: $motivo"
     else
       # shellcheck disable=SC2046
-      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1048576 )) MB para o cartao; ficaram $3 (ver log)"; fi
+      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1024 )) MB para o cartao; ficaram $3 (ver log)"; fi
   fi
-  echo "$r" > "$DADOS/ultimo"; anota "$r"; echo "$r"
+  echo "$r" > "$DADOS/ultimo"; anota "${r#* * }"; echo "$r"
   rmdir "$DADOS/trava" 2>/dev/null; trap - EXIT INT TERM
 }
 
@@ -164,6 +202,7 @@ desfazer() { # $1 = AAAA-MM-DD (opcional)
     if [ "$(md5 "$o.sdparcial")" = "$soma" ]; then
       mv "$o.sdparcial" "$o" && touch -r "$d" "$o"
       [ "$st" = movido ] && rm -f "$d"   # "ja_estava": o arquivo ja existia no cartao antes, fica la
+      avisa_galeria "$o" "$d"
       printf '%s\t%s\t%s\t%s\t%s\tdesfeito\n' "$(data_txt)" "$o" "$d" "$bytes" "$soma" >> "$DIARIO"; ok=$((ok + 1))
     else rm -f "$o.sdparcial"; echo "md5 diferente, nao trouxe: $d"; falha=$((falha + 1)); fi
   done < "$DADOS/diario.$$"

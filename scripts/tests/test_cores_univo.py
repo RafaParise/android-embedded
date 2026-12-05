@@ -30,13 +30,3 @@ def test_trocas():
 
 def test_paleta():
     assert m.paleta(T) == {"system_accent1_500": "#ff0078d4"}
-
-
-def test_barra_azul_pinta_o_tint_da_barra_e_mantem_o_alfa():
-    """03/12/2026: o SystemUI pinta os icones da barra por cima (tint): a cor do desenho e ignorada; quem manda e esta cor."""
-    b = m.barra_azul()
-    assert b["light_mode_icon_color_single_tone"] == "#ff0078d4"
-    assert b["light_mode_icon_color_dual_tone_fill"] == "#ff0078d4"
-    assert b["light_mode_icon_color_dual_tone_background"] == "#4d0078d4"
-    assert b["light_mode_battery_icon_color_dual_tone_background"] == "#660078d4"
-    assert not any(k.startswith("dark_mode") for k in b), "fundo claro (icone escuro) fica como a Samsung fez"

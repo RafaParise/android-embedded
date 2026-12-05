@@ -243,6 +243,20 @@ casa. A ficha fica na fila do A12 (`~/kit/telemetria/fila/`) e vai ao PC depois 
   o `ia`); em qualquer programa, a tecla do teclado na barra de teclas extras (canto direito) reabre sem sair do app.
 - RDP (aFreeRDP) trocando "/" por ";": na sessão remota, Win+Espaço até "POR ENG (Estados Unidos)"; voltar ao ABNT2
   no teclado físico do PC. Quando o F-Droid tiver o aFreeRDP 3.33.1, ligar "Use Android keyboard layout".
+- aFreeRDP: a tecla de teclado (painel da esquerda) só mostra a barra Esc/Tab/Ctrl e o HeliBoard não abre [Certo, 04/12,
+  logcat]: com teclado físico ligado (o receptor Dell no hub), o One UI recusa o pedido "explícito" do aFreeRDP
+  ("Keyboard is not show because accessory Keyboard is connecting with Explicit"), mesmo com `show_ime_with_hard_keyboard=1`.
+  Mesmo com ele aberto, o teclado do celular sai com letras trocadas no PC: o aFreeRDP 3.33.0 manda cada letra como
+  Unicode e o KRDP 6.8.3 a reconverte em tecla (`unicodeKeyboardEvent`) [Certo: relato do Rafael 04/12 + código do KRDP].
+  **Digitar pelo toque = teclado de tela do PC (Plasma)**: atalho "Teclado na tela" na área de trabalho do PC, ou
+  `gdbus call --session --dest org.kde.KWin --object-path /VirtualKeyboard --method org.kde.kwin.VirtualKeyboard.forceActivate`
+  (as teclas nascem no próprio PC, sem tradução do RDP). Desde 04/12 há um botão de teclado no CANTO INFERIOR DIREITO do
+  painel do PC (widget ícone → `~/.local/share/applications/teclado-na-tela.desktop`; só abre o teclado).
+  **Toque impreciso [Certo, 04/12, medido + código do KRDP 6.8]:** o KRDP só move o cursor em evento MOVE; o clique
+  (PTR_FLAGS_DOWN) sai onde o cursor JÁ estava. O toque simples do aFreeRDP não manda MOVE antes → clica no lugar velho
+  (5 toques em pontos diferentes caíram todos no mesmo pixel). Saída: **aRDP** (freeaRDP 6.5.0, GPL, GitHub
+  iiordanov/remote-desktop-clients, assinado por Iordan Iordanov, sha256 do APK arm64 19f8c429...), instalado 04/12.
+  O adb responde pela Tailscale fora de casa: `adb connect 100.64.0.2:5555`.
 
 ## Dados móveis, hotspot e o PC de longe [Provado 05/11]
 - Pelos dados, o PC responde pela Tailscale (100.64.0.1): RDP 3389 (aFreeRDP), ponte 20130, OmniRoute 20128.
@@ -436,6 +450,20 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 ## Tela inicial (Lawnchair) e ícones pixel (02/12/2026)
 - Ordem alfabética e apps faltando: `python3 scripts/root/lawnchair-alfabetico.py --incluir-faltando --aplicar` (depois de
   `python3 scripts/icones-univo.py exportar`). A 1ª linha da 1ª tela é do Resumo. Univo-Core = atalho fixado do Termux:Widget.
+- **Botão Ordem-A-Z (04/12/2026):** módulo Magisk `a12-alfabetico` (`scripts/root/modulo-alfabetico`: `Ordenar.java` → `ordenar.dex`,
+  roda com `app_process` e o SQLite do Android, mesma regra do script do PC). Gatilho: atalho `~/.shortcuts/tasks/Ordem-A-Z` do
+  Termux:Widget só cria `~/.cache/ordenar-az` vazio; o `service.sh` do módulo (root) vê o arquivo em até 3 s e ordena. Também
+  pelo botão **Ação** do módulo no Magisk. Log `/data/adb/a12-alfabetico.log`, cópia de antes `/data/adb/a12-alfabetico-antes.db`.
+  Fixar o botão: segurar a tela inicial > Widgets > Termux:Widget > Termux shortcut > Ordem-A-Z. Não inclui app novo (isso
+  segue pelo `lawnchair-alfabetico.py --incluir-faltando` do PC).
+- **Relógio com ponteiros (04/12/2026):** `icones_desenho.relogio_dinamico` gera ícone ADAPTATIVO + layer-list (mostrador,
+  horas `rotate` 0→5000, minutos 0→60000) e `<dynamic-clock hourLayerIndex=1 minuteLayerIndex=2>` no appfilter; o Lawnchair 15
+  só anima assim. Provado no A12 às 22:47. Depois de instalar o pacote: `am force-stop app.lawnchair` e apagar `app_icons.db`.
+- **Telas iniciais livres instaladas para teste (04/12):** Supernova (`com.supernova.launcher`, GPL, sem internet, gaveta em
+  páginas horizontais) e Launch-R (`com.resurrect.launch_r`, GPL, inspirado na One UI). Padrão segue o Lawnchair
+  (`cmd package set-home-activity app.lawnchair/.LawnchairLauncher`).
+- **Univo-Core não abria:** o Termux precisa de `SYSTEM_ALERT_WINDOW` (Android 10+) para o atalho de widget abrir a sessão:
+  `appops set com.termux SYSTEM_ALERT_WINDOW allow` (04/12).
 - Ícones: `icones-univo.py exportar && gerar && pacote` e `adb install -r diagnostico/icones-Univo/icones-Univo.apk`; PC: `python3 scripts/icones-linux.py --aplicar`.
 
 ## Servidor PC + celular e economia de dados (02/12/2026)
@@ -500,7 +528,7 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - Lição: overlay com alvo `android` entregue por módulo Magisk quebra todo app da DenyList. Temas globais de cor e root-com-DenyList não combinam.
 
 ## Gerente do cartão (a12-sd, 03/12/2026)
-- O que é: módulo Magisk que leva ao cartão fotos/vídeos (30 dias), filmes/música/gravações/imagens (7) e downloads (14),
+- O que é: módulo Magisk que leva ao cartão a dashcam caída na interna (1 dia), fotos/capturas (30), filmes/música (7) e downloads de 50 MB+ (14),
   conferindo md5 com o cache descartado; apps e dados de app ficam SEMPRE na interna. Só roda carregando, frio e de tela apagada.
 - Ver: `sh /data/adb/modules/a12-sd/sd-gerente.sh estado` (root) ou, no PC, `python3 scripts/root/sd-gerente.py estado`.
 - Ligar de verdade: só pelo PC (`sd-gerente.py ligar`), que confere cada arquivo contra o backup do PC (copia-a12.py).
@@ -510,3 +538,121 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 ## Tocador único: VLC (03/12/2026)
 - Música e vídeo no VLC (org.videolan.vlc). Just Player e Fossify Music saem pelo lote FOSS-player (volta: `--restaurar`).
 - Biblioteca do VLC: Configurações > Pastas da biblioteca: marcar Music/Movies da interna E do cartão (o gerente leva para lá).
+
+## Hotspot para professores pela VPN (03/12/2026, precisa do root)
+- Decisão do Rafael: professores SIM, alunos NÃO; ele assume o risco (DECISOES 03/12 ~20:40). A senha do hotspot só vai a
+  professores (opcional: Hotspot móvel > Configurar > "Somente dispositivos permitidos").
+- Como funciona: o app VPN Hotspot (be.mygod.vpnhotspot 3.0.8, código aberto, do GitHub, com root do Magisk) vigia o
+  `swlan0`; ao ligar o hotspot, quem conecta sai pelo túnel da Tailscale. Com `saida ligar` (no Termux), sai pelo PC de casa:
+  sem filtro da rede da escola e sem a operadora ver que é hotspot. Com a saída desligada, sai pela rede normal do celular.
+- Velocidade = o upload da internet de casa (o PC). Lento com a saída ligada: `saida desligar` (sai direto, com o filtro de lá).
+- Telemetria: a versão do GitHub traz Firebase; o módulo `a12-firewall` corta a internet PRÓPRIA do app (a cadeia a12emb;
+  o que ele encaminha continua). Lista: `/data/adb/a12-firewall/apps.txt`; ver: `sh /data/adb/modules/a12-firewall/firewall.sh estado`.
+- Opção de desenvolvedor: `tether_offload_disabled=1` (03/12; o A12 não tem offload de hardware, mas o eBPF do Android 12
+  poderia encaminhar sem passar pela VPN). Desfazer: `settings delete global tether_offload_disabled`.
+- Prova de verdade: num aparelho de professor no hotspot, com `saida ligar`, abrir um site de "qual é meu IP": tem de
+  mostrar a operadora de casa, não a do celular nem a da escola.
+- Conferir com o hotspot ligado (root, só o Claude local): `ip rule | grep swlan0` e `iptables -t nat -S | grep -i vpnhotspot`.
+- O Univo NÃO mexe nisso (root é do Claude local); pedido do Rafael vai para a caixa de recados.
+- Desfazer: desinstalar o VPN Hotspot; Magisk > Módulos > a12-firewall > remover e reiniciar.
+
+## Termux: fonte pixel e teclas com maiúsculas e minúsculas (03/12/2026)
+- Pedido do Rafael: texto que distinga maiúscula de minúscula e a mesma fonte pixel do resto do celular.
+- `~/.termux/font.ttf` = PxPlus IBM VGA 8x16 (a mesma do módulo a12-retro; CC BY-SA 4.0, VileR/int10h.org).
+- `~/.termux/termux.properties`: `extra-keys` com `display` (Esc, Home, End, PgUp, PgDn, Ctrl, Alt) e `extra-keys-text-all-caps = false`
+  (sem isso o Termux força CAIXA ALTA nos botões).
+- Aplicar: `termux-reload-settings` COM A TELA DO TERMUX ABERTA (em segundo plano ele ignora).
+- Desfazer: copiar de volta `~/.termux/antes-20261203/termux.properties`, apagar `~/.termux/font.ttf` e recarregar.
+
+## Ícones do pacote em vetor (03/12/2026)
+- `scripts/icones_desenho.py` desenha cada ícone por código; `vetor()` gera o VectorDrawable (nítido no tamanho do launcher;
+  o PNG de 192 px borrava). `python3 scripts/icones-univo.py exportar && ... gerar && ... pacote` e `adb install -r`.
+- O Lawnchair guarda ícones em cache: depois de instalar, tirar `/data/data/app.lawnchair/databases/app_icons.db` (root) e reabrir o launcher.
+- App novo sem desenho aparece em "Sem desenho por codigo" no `gerar`: desenhar em `ICONES` (teste: `test_icones_desenho.py`).
+
+## Teclado: HeliBoard + teclado físico ABNT2 sem o da Samsung (03/12/2026, root)
+- Teclado de tela: HeliBoard (`helium314.keyboard`, F-Droid). O Samsung Keyboard está DESATIVADO (lote FOSS-teclado; telemetria).
+- Teclado físico (Dell no hub, PC pelo scrcpy): o módulo Magisk `a12-teclado` põe o layout Brasileiro do próprio Android no
+  `/system/usr/keychars/Generic.kcm` (`python3 scripts/root/teclado-abnt2.py gerar|testar|instalar|desfazer`, só o Claude local).
+- ç saindo ; depois de reiniciar: conferir `ls /data/adb/modules/a12-teclado` (root) e reconectar o teclado.
+- Voltar ao Samsung: `lote-pacotes.py FOSS-teclado --restaurar` e escolher o teclado em Configurações > Gerenciamento geral.
+
+## Fonte do celular inteira por código (03/12/2026)
+- Sistema: Univo 5x7 (`scripts/root/fonte_univo.py`), em todas as fontes latinas, números da Samsung inclusive (módulo a12-retro,
+  `post-fs-data.sh`); largura fixa (DroidSansMono, CutiveMono e o Termux): Univo 5x7 Mono (`fonte_univo.py saida.ttf --mono`).
+- Muda no próximo boot. Texto pequeno demais: Configurações > Tela > Tamanho e estilo da fonte (a fonte é a mesma; muda o tamanho).
+- Desfazer: `FONTE=0` em `/data/adb/a12-retro/retro.conf` e reiniciar, ou voltar a `retro-vga.ttf` (fica ao lado da `retro.ttf`).
+
+## Sem acessibilidade nem biometria da Samsung (lote S-UI, 03/12/2026)
+- Desativados: `com.samsung.accessibility` (visibilidade, audição, menu assistente, interruptor) e `com.samsung.android.biometrics.app.setting`
+  (rosto e digital; nada estava cadastrado). Desbloqueio e Magisk: só o PIN. Desfazer: `lote-pacotes.py S-UI --restaurar`.
+- Configurações > Acessibilidade agora FECHA o app Configurações (ele chama a tela da Samsung, que saiu). Sem dano.
+- Ligar/desligar um serviço de acessibilidade (ex.: KDE Connect) passa a ser pelo adb (só o Claude local):
+  `settings put secure enabled_accessibility_services org.kde.kdeconnect_tp/org.kde.kdeconnect.KdeConnectAccessibilityService:br.kit.botoes/br.kit.botoes.Servico`
+  e `settings put secure accessibility_enabled 1`. Os dois em uso (KDE Connect e Botões) continuam ligados.
+
+## App do Univo: chat com foto, vídeo, áudio e arquivos (03/12/2026)
+- O que é: app `br.embeeded.univo` (ícone = balão azul com U, desenhado por código) que mostra o servidor `univo-chat` do Termux
+  (127.0.0.1:20150, SÓ o celular alcança; a 20140 é da prova da ponte). Histórico em `~/univo-chat/conversas.db`, anexos em
+  `~/univo-chat/arquivos/` (nada sai do celular além do pedido ao provedor).
+- Cérebro: OmniRoute do PC pela Tailscale (combo `codigo`; com foto ou áudio, `gemini/gemini-3.8-flash`). PC fora: reserva do celular
+  (mesmos 3 provedores e combos), que o servidor começa a ligar assim que o app abre e desliga depois de 10 min sem uso.
+- Personalidade: as seções "Quem você é", "A persona do Univo", "Professor e dúvidas" e "Privacidade" do `~/.qwen/QWEN.md`
+  (mudou lá, muda no app). Anexos: imagem e áudio vão ao modelo; código e texto entram inteiros até 60 KB; vídeo e PDF ficam
+  guardados (fase 2).
+- Comandos: `univo-chat ligar|parar|estado` (o app liga sozinho pelo RUN_COMMAND do Termux; permissão dada por `pm grant`).
+- Montar o app: `pwsh scripts/celular-kit/univo-chat/app/compilar.ps1` (APK em `diagnostico/univo.apk`); servidor:
+  `scripts/celular-kit/univo-chat/servidor.py` + `index.html` (+ `univo.ttf` de `fonte_univo.py`) em `~/kit/univo-chat/`. 12 testes em `test_univo_chat.py`.
+- **Anexos como o Claude chat (05/12/2026):** botão de clipe pixel abre o menu Foto/imagem, Vídeo, Documento (PDF, Word, Excel,
+  PowerPoint, LibreOffice, txt, csv, md), Áudio, Código/qualquer arquivo, Tirar foto agora, Gravar vídeo agora (câmera grava na galeria
+  pelo MediaStore). O app aparece em **Compartilhar → Univo** de qualquer app (arquivos e texto/links; até 25 MB por envio).
+  O que vai ao modelo: imagem e áudio inteiros; VÍDEO = 8 quadros espalhados + até 10 min de áudio (ffmpeg); PDF = texto
+  (`pdftotext`, pacote `poppler` do Termux) ou, se escaneado, as 4 primeiras páginas como imagem; docx/xlsx/pptx/odt/ods/odp =
+  texto lido do XML. Provado no A12: vídeo de teste descrito pelo Univo (barras, contador e o tom).
+- Segurança: toda chamada exige o cabeçalho `X-Univo: 1` e Host 127.0.0.1 (site aberto no navegador não usa o servidor).
+- **Rápido como o Gemini (05/12/2026):** a resposta aparece enquanto o Univo escreve (`POST /api/enviar-fluxo`, uma linha JSON
+  por pedaço). Modelo pelo pedido: conversa comum = `rapido` (`UC_MODELO_DIA`), código/erro/arquivo de programação = `codigo`,
+  foto/vídeo = visão. PC sem responder ao /health em 4 s = reserva do celular na hora. Atualizar no celular: copiar
+  `servidor.py` e `index.html` para `~/kit/univo-chat/` e `univo-chat parar; univo-chat ligar`.
+
+## Botão falhou: qual foi a mensagem? (05/12/2026)
+- Cada toque nos botões do painel (app Botões) fica em `/sdcard/Android/data/br.kit.botoes/files/historico.log`:
+  hora, botão, código (0 = ok) e a frase que apareceu na tela; as falhas dos botões que não usam o Termux também.
+- Ver: `cel botoes historico [N]` ou `cel botoes falhas [N]`; no log do Android: `logcat -s Botoes` (a frase vai junto).
+- A telemetria do PC (univo-sync, `telemetria.py`) lê o histórico a cada coleta e põe as falhas no RESUMO e nos alertas.
+- Botão Cabo: sem o adaptador plugado ele fica cinza ("sem cabo") e o toque só guarda a escolha (vale ao plugar), em 1 s.
+
+## Mesma estética nos apps (05/12/2026) — lista completa em `memoria/ESTETICA-APPS.md`
+- Fossify (9 apps): `python3 scripts/fossify-cores.py -s 10.0.10.50:5555 --aplicar` (root; desfazer `--desfazer`; cópia em
+  `/data/adb/fossify-cores-antes/`). Nunca mexer em `app_icon_color` (troca o atalho do app e o pacote de ícones perde o app).
+- Teclado HeliBoard (root): parar o app; em `/data/user_de/0/helium314.keyboard/shared_prefs/helium314.keyboard_preferences.xml`
+  `theme_colors` e `theme_colors_night` = `black`; fonte = copiar `univo.ttf` para `.../files/custom_font`, dono do app e
+  `chcon` com o contexto da pasta (o `restorecon` deixa sem categorias). Cópia de antes: `/data/adb/heliboard-antes/`.
+- Ícone de app novo: desenho em `scripts/icones_desenho.py` (ICONES), depois `icones-univo.py exportar`, `gerar`, `pacote` e
+  `adb install -r diagnostico/icones-Univo/icones-Univo.apk`. O `gerar` lista quem ainda está sem desenho por código.
+
+## Telemetria de PC com Linux pelo celular (05/12/2026)
+- No Termux: `telemetria coletar pc-rede` (mesma rede) ou `pc-cabo` (Ancoragem USB). Aparecem DUAS linhas: Windows (Win+R) e
+  Linux (`curl -fsS http://IP:8765/CHAVE/l | python3 -` no terminal). O PC mede e devolve; o celular grava e manda à ponte.
+- Linux manda: CPU (AVX), RAM, disco, GPU (lspci), kernel, horas ligado, sistema imutável?, processos, serviços rodando,
+  quantos flatpak/rpm/deb (só números). Chave sorteada de uso único; 10 min de prazo.
+
+## Apps novos na tela inicial (Lawnchair, 05/12/2026)
+- O Lawnchair não põe app recém-instalado nas páginas (a gaveta mostra). Com root: Lawnchair parado, uma linha em `favorites`
+  por app (container -100, casa LIVRE: sobreposto ele apaga), devolver o banco (dono do app, 660, restorecon) e `: > ~/.cache/ordenar-az`.
+
+## Google Maps e OneDrive com o mínimo de coleta (05/12/2026)
+- Conferir: `cmd appops get com.google.android.apps.maps RUN_ANY_IN_BACKGROUND` e o mesmo para `com.microsoft.skydrive` (esperado `ignore`);
+  `ping -c1 mobile.events.data.microsoft.com` deve dar 127.0.0.1 (também `self.`, `eu-mobile.`, `us-mobile.`, `browser.events...`).
+- Bloquear outro endereço: AdAway > card "Bloqueado" > "+" > digitar > "✓" do teclado > ADICIONAR > APLICAR. Antes, conferir
+  que o endereço é só de telemetria (o app precisa seguir abrindo: `api.onedrive.com`, `login.live.com`, `maps.googleapis.com` livres).
+- Google: Configurações > Google > Todos os serviços > Privacidade e segurança: "Uso e diagnósticos" desligado, "Anúncios" sem ID,
+  "Personalizar usando dados compartilhados" tudo desligado. Pela automação: `uiautomator dump` funciona nessas telas do GMS.
+- Desfazer: `cmd appops set <pacote> RUN_ANY_IN_BACKGROUND allow`; tirar o endereço da lista do AdAway; "Criar novo ID de publicidade".
+
+## Cores dos botões do painel rápido (05/12/2026)
+- Regra: azul = botão de liga/desliga LIGADO; cinza = desligado OU botão de ação (sem chave). Botão novo no app Botões:
+  ação → `Tile.STATE_INACTIVE` sempre; chave → `ligado ? STATE_ACTIVE : STATE_INACTIVE`. Confere `test_botoes_cores.py`.
+- Montar e instalar: `python apps/botoes/construir.py` e `adb install -r ~/.local/share/kit-botoes/Botoes.apk` (o
+  `--instalar` completo só para aparelho novo). Ícones novos: `python scripts/icones-univo.py tudo` e depois `pacote`
+  (precisa do `br.embeeded.papel` instalado: `pwsh scripts/celular-kit/papel/compilar.ps1` + `adb install -r diagnostico/papel.apk`).

@@ -13,7 +13,10 @@
                  linha para o PC (Win+R) e recebe a ficha de volta pelo cabo; nada e instalado no PC
         pc-rede  (Termux) um PC na MESMA rede do celular (Wi-Fi ou cabo no mesmo roteador/switch): mostra UMA linha
                  para o PC (Win+R) e recebe a ficha pela rede; inclui sistema, programas e processos (so PC)
+                 (05/12) PC com LINUX, nos dois: a linha  curl ... | python3 -  no terminal (contagens, sem nomes)
         --rapido pula os testes de velocidade (CPU e disco, ~5 s)
+        bluetooth (05/12) o Bluetooth DESTE aparelho: estado, quantos pareados e de que tipo, perfis, codec do audio
+        hotspot   (05/12) o roteador Wi-Fi DESTE aparelho: ligado?, clientes, banda/canal/geracao, trafego, de onde vem a internet
   telemetria parear IP:PORTA CODIGO   pareia a "depuracao sem fio" de outro Android (11 ou mais, mesma rede)
   telemetria enviar [--quieto]       manda ao PC (ponte, pela Tailscale) os perfis da fila; PC desligado nao perde nada
   telemetria listar | ver ID | resumo | regras
@@ -82,7 +85,7 @@ PROPS = {
     "egl": "ro.hardware.egl", "densidade": "ro.sf.lcd_density", "heap_app": "dalvik.vm.heapsize",
     "pouca_ram": "ro.config.low_ram", "tipo_build": "ro.build.type",
 }
-SECOES = {"univo_telemetria", "id", "quando", "alvo", "origem", "rotulo", "aparelho", "cpu", "memoria", "armazenamento",
+SECOES = {"univo_telemetria", "id", "quando", "alvo", "origem", "rotulo", "aparelho", "cpu", "memoria", "armazenamento", "bluetooth", "hotspot",
           "tela", "gpu", "bateria", "rede", "software", "testes", "arena", "avisos", "sistema", "apps", "processos"}
 
 # So de PC (19/11/2026, pedido do Rafael para o notebook da escola): inventario de programas e processos e o estado do
@@ -287,6 +290,89 @@ def coleta_android_este(rapido):
     testes = {} if rapido else {"cpu_sha256_mb_s_1nucleo": teste_cpu(), "disco": teste_disco(BASE)}
     return {"alvo": "android", "origem": "termux", "aparelho": ap, "cpu": cpu, "memoria": mem, "armazenamento": arm,
             "tela": tela, "gpu": gpu, "bateria": bateria, "rede": rede, "software": soft, "testes": testes}
+
+
+# ------------------------------------------------------------------ Bluetooth e hotspot (05/12/2026, pedido do Rafael:
+# "telemetria via cabo, conectado, Bluetooth ou hotspot para alimentar as IAs"). Lista FECHADA: contagens, tipos, codec,
+# canal e trafego. NUNCA nome de aparelho, MAC, SSID ou IP (o confere() recusa o perfil inteiro se escapar algum).
+LARGURA_CANAL = {1: "20 MHz (sem HT)", 2: "20 MHz", 3: "40 MHz", 4: "80 MHz", 5: "80+80 MHz", 6: "160 MHz"}
+
+
+def _secao(texto, titulo):
+    """Linhas do bloco 'Profile: <titulo>' do dumpsys bluetooth_manager (ate o proximo 'Profile:')."""
+    m = re.search(r"(?m)^Profile: " + re.escape(titulo) + r"\b.*?(?=^Profile: |\Z)", texto, re.S)
+    return m.group(0) if m else ""
+
+
+def bluetooth_de_dumpsys(texto):
+    estado = (re.search(r"(?m)^\s+state:\s*(\w+)", texto) or [None, ""])[1]
+    pareados, tipos = 0, {}
+    m = re.search(r"Bonded devices:\n(.*?)(?:\n\s*\n|\Z)", texto, re.S)
+    for linha in (m.group(1).splitlines() if m else []):
+        if not linha.strip():
+            continue
+        pareados += 1
+        t = re.search(r"\[\s*(BR/EDR|DUAL|LE)\s*\]", linha)
+        if t:
+            tipos[t.group(1)] = tipos.get(t.group(1), 0) + 1
+    a2dp = _secao(texto, "A2dpService")
+    codec = re.search(r"codecName:\s*(\w+)", a2dp) or re.search(r"(?i)current codec:\s*(\w+)", a2dp)
+    return {
+        "estado": {"ON": "ligado", "OFF": "desligado", "BLE_ON": "so-BLE"}.get(estado, estado.lower() or None),
+        "pareados": pareados, "tipos_pareados": tipos or None,
+        "perfis": sorted({x.replace("Service", "") for x in re.findall(r"(?m)^Profile: (\w+)", texto)}) or None,
+        "audio_simultaneo_max": int((re.search(r"MaxConnectedAudioDevices:\s*(\d+)", texto) or [None, 0])[1]) or None,
+        "a2dp_offload": {"true": True, "false": False}.get((re.search(r"A2dpOffloadEnabled:\s*(\w+)", texto) or [None, ""])[1]),
+        "audio_ativo": bool(a2dp) and not re.search(r"mActiveDevice:\s*null", a2dp),
+        "codec_audio": codec.group(1) if codec else None,
+    }
+
+
+def _tipo_interface(nome):
+    for padrao, tipo in ((r"^(rmnet|ccmni|seth|rmnet_data)", "dados"), (r"^(wlan|swlan|softap|ap_br)", "wifi"),
+                         (r"^(rndis|usb|ncm)", "usb"), (r"^bt-pan", "bluetooth"), (r"^eth", "cabo")):
+        if re.match(padrao, nome or ""):
+            return tipo
+    return "outro"
+
+
+def hotspot_de_dumpsys(wifi, tethering, net_dev=""):
+    compartilhando = sorted({_tipo_interface(i) for i in re.findall(r"(?m)^\s+(\S+) - TetheredState", tethering)})
+    eventos = re.findall(r"event_type=(\d+),time_stamp_millis=\d+,num_connected_clients=(\d+),"
+                         r"num_connected_clients_on_current_frequency=\d+,channel_frequency=(\d+),channel_bandwidth=(\d+),generation=(\d+)", wifi)
+    ultimo = next((e for e in reversed(eventos) if e[2] != "0"), None)
+    r = {"ligado": "wifi" in compartilhando, "compartilha_por": compartilhando or None}
+    if ultimo:
+        freq = int(ultimo[2])
+        r.update({"clientes_no_ultimo_evento": int(ultimo[1]), "frequencia_mhz": freq,
+                  "banda_ghz": 2.4 if freq < 3000 else (5 if freq < 5950 else 6),
+                  "largura_canal": LARGURA_CANAL.get(int(ultimo[3])), "geracao_wifi": int(ultimo[4]) or None})
+    sobe = re.search(r"(?i)current upstream interface\(s\):\s*\[([^\]]*)\]", tethering)
+    if sobe:
+        r["internet_vem_de"] = sorted({_tipo_interface(i.strip()) for i in sobe.group(1).split(",") if i.strip()}) or None
+    for linha in net_dev.splitlines():
+        m = re.match(r"\s*(swlan\d|softap\d|ap_br_\w+|wlan1):\s*(\d+)(?:\s+\d+){7}\s+(\d+)", linha)
+        if m:
+            r["trafego_mb"] = {"recebido": round(int(m.group(2)) / 1e6, 1), "enviado": round(int(m.group(3)) / 1e6, 1)}
+    return r
+
+
+def shell_android(cmd, prazo=30):
+    """dumpsys e /proc pelo shell do adb: no Termux pelo `cel sh` (o adb local do kit), no PC pelo adb do cabo."""
+    return roda(["cel", "sh", cmd] if TERMUX else ["adb", "shell", cmd], prazo)
+
+
+def coleta_bluetooth():
+    ap = aparelho_android(props_locais() if TERMUX else props_adb(dispositivos_adb()[0]))[0]
+    return {"alvo": "android", "origem": "bluetooth", "aparelho": ap,
+            "bluetooth": bluetooth_de_dumpsys(shell_android("dumpsys bluetooth_manager", 40))}
+
+
+def coleta_hotspot():
+    ap = aparelho_android(props_locais() if TERMUX else props_adb(dispositivos_adb()[0]))[0]
+    h = hotspot_de_dumpsys(shell_android("dumpsys wifi", 60), shell_android("dumpsys tethering", 30), shell_android("cat /proc/net/dev", 10))
+    h.update(latencia_tcp())
+    return {"alvo": "android", "origem": "hotspot", "aparelho": ap, "hotspot": h}
 
 
 def dispositivos_adb():
@@ -523,6 +609,30 @@ def coletor_pc_remoto(url_resposta):
             "catch { Write-Host ('Nao consegui devolver ao celular: ' + $_.Exception.Message) -ForegroundColor Red }\n")
 
 
+def coletor_pc_linux(url_resposta):
+    """05/12/2026: o texto Python que um PC com LINUX baixa (curl ... | python3 -): este mesmo programa, sem a parte
+    principal, mede o PC (coleta_pc, o ramo Linux) e devolve a ficha pelo mesmo POST. Nada e instalado nem gravado no PC."""
+    fonte = pathlib.Path(__file__).read_text(encoding="utf-8")
+    corte = fonte.rfind('\nif __name__ == "__main__":')
+    if corte > 0:
+        fonte = fonte[:corte]
+    return (fonte + "\n\n# --- enviado pelo celular (telemetria pc-cabo/pc-rede): mede este PC e devolve ---\n"
+            "import urllib.request\n"
+            "_dados = json.dumps(coleta_pc(False), ensure_ascii=False).encode('utf-8')\n"
+            "try:\n"
+            "    urllib.request.urlopen(urllib.request.Request(" + repr(url_resposta) + ", data=_dados, "
+            "headers={'Content-Type': 'application/json; charset=utf-8'}), timeout=30).read()\n"
+            "    print('Pronto: a ficha deste PC foi para o celular.')\n"
+            "except OSError as e:\n"
+            "    print('Nao consegui devolver ao celular:', e)\n")
+
+
+def linhas_para_o_pc(ip, chave):
+    """As duas linhas que o PC roda: Windows (Win+R) e Linux (terminal). Nenhuma instala nada."""
+    base = f"http://{ip}:{PORTA_CABO}/{chave}"
+    return (f'powershell -NoProfile -Command "irm {base}/c | iex"', f"curl -fsS {base}/l | python3 -")
+
+
 def servir_pc_cabo(ip, porta, chave, rotulo, prazo_s=600, ao_subir=None, origem="cabo-usb"):
     """Servidor de uso unico: GET /CHAVE/c entrega o coletor, POST /CHAVE/r recebe a ficha (64 KB no maximo), grava
     pela lista fechada e encerra. Devolve o caminho gravado ou None. So o IP do cabo, so com a chave."""
@@ -544,6 +654,8 @@ def servir_pc_cabo(ip, porta, chave, rotulo, prazo_s=600, ao_subir=None, origem=
         def do_GET(self):
             if self.path == f"/{chave}/c":
                 self._resp(200, coletor_pc_remoto(f"http://{ip}:{porta}/{chave}/r"))
+            elif self.path == f"/{chave}/l":
+                self._resp(200, coletor_pc_linux(f"http://{ip}:{porta}/{chave}/r"))
             else:
                 self._resp(404, "nao")
 
@@ -601,10 +713,11 @@ def coleta_pc_cabo(rotulo):
     if not ip:
         raise SystemExit("A ancoragem USB nao ligou em 2 minutos (o cabo passa dados? a Ancoragem USB ficou ligada?).")
     chave = secrets.token_urlsafe(9)
-    linha = f'powershell -NoProfile -Command "irm http://{ip}:{PORTA_CABO}/{chave}/c | iex"'
-    print("\nNo PC: tecle Win+R, cole a linha abaixo e de Enter (pode abrir o endereco no navegador para ler antes):",
+    win, lin = linhas_para_o_pc(ip, chave)
+    print("\nNo PC com Windows: tecle Win+R, cole a linha abaixo e de Enter (pode abrir o endereco no navegador para ler antes):",
           flush=True)
-    print("  " + linha, flush=True)
+    print("  " + win, flush=True)
+    print("No PC com Linux: abra o terminal e cole:\n  " + lin, flush=True)
     print("Esperando a ficha do PC (ate 10 minutos)...", flush=True)
     arquivo = servir_pc_cabo(ip, PORTA_CABO, chave, rotulo)
     if not arquivo:
@@ -633,10 +746,11 @@ def coleta_pc_rede(rotulo):
     if not ip:
         raise SystemExit("O celular nao esta no Wi-Fi: ligue o Wi-Fi na mesma rede do PC e rode de novo.")
     chave = secrets.token_urlsafe(9)
-    linha = f'powershell -NoProfile -Command "irm http://{ip}:{PORTA_CABO}/{chave}/c | iex"'
-    print("\nNo PC (na mesma rede): tecle Win+R, cole a linha abaixo e de Enter (pode abrir o endereco no navegador "
-          "para ler antes):", flush=True)
-    print("  " + linha, flush=True)
+    win, lin = linhas_para_o_pc(ip, chave)
+    print("\nNo PC com Windows (na mesma rede): tecle Win+R, cole a linha abaixo e de Enter (pode abrir o endereco no "
+          "navegador para ler antes):", flush=True)
+    print("  " + win, flush=True)
+    print("No PC com Linux: abra o terminal e cole:\n  " + lin, flush=True)
     print("Esperando a ficha do PC (ate 10 minutos)...", flush=True)
     arquivo = servir_pc_cabo(ip, PORTA_CABO, chave, rotulo, origem="rede-local")
     if not arquivo:
@@ -751,10 +865,56 @@ def coleta_pc(rapido):
         pass
     st = os.statvfs("/")
     testes = {} if rapido else {"cpu_sha256_mb_s_1nucleo": teste_cpu(), "disco": teste_disco(BASE)}
-    return {"alvo": "pc", "origem": "linux", "aparelho": {"tipo": platform.machine()}, "cpu": cpu, "memoria": mem,
-            "armazenamento": {"sistema_total_gb": round(st.f_blocks * st.f_frsize / 1e9, 1),
-                              "sistema_livre_gb": round(st.f_bavail * st.f_frsize / 1e9, 1)},
-            "rede": {"interfaces_ativas": interfaces_ativas(), **latencia_tcp()}, "software": soft, "testes": testes}
+    p = {"alvo": "pc", "origem": "linux", "aparelho": {"tipo": platform.machine()}, "cpu": cpu, "memoria": mem,
+         "armazenamento": {"sistema_total_gb": round(st.f_blocks * st.f_frsize / 1e9, 1),
+                           "sistema_livre_gb": round(st.f_bavail * st.f_frsize / 1e9, 1)},
+         "rede": {"interfaces_ativas": interfaces_ativas(), **latencia_tcp()}, "software": soft, "testes": testes}
+    if not TERMUX:
+        p.update(extras_linux())
+    return p
+
+
+def gpus_de_lspci(texto):
+    """Nomes das placas de video do `lspci` (classe VGA/3D/Display), sem o endereco do barramento."""
+    nomes = []
+    for linha in texto.splitlines():
+        m = re.match(r"^\S+\s+(?:VGA compatible controller|3D controller|Display controller)[^:]*:\s*(.+)$", linha)
+        if m:
+            nomes.append({"nome": re.sub(r"\s*\(rev [0-9a-f]+\)$", "", m.group(1)).strip()[:120]})
+    return nomes
+
+
+def extras_linux():
+    """05/12/2026: o PC com Linux ganha o que o Windows ja mandava (GPU, sistema, quantos programas e processos), so contagens
+    e nomes de hardware: nada de nome de programa, usuario, maquina ou rede."""
+    x = {}
+    if shutil.which("lspci"):
+        placas = gpus_de_lspci(roda(["lspci"], 15))
+        if placas:
+            x["gpu"] = {"placas": placas}
+    try:
+        horas = round(float(pathlib.Path("/proc/uptime").read_text().split()[0]) / 3600, 1)
+    except (OSError, ValueError, IndexError):
+        horas = None
+    x["sistema"] = {"kernel": platform.release()[:60], "ligado_horas": horas,
+                    "imutavel": pathlib.Path("/run/ostree-booted").exists()}
+    try:
+        procs = sum(1 for d in pathlib.Path("/proc").iterdir() if d.name.isdigit())
+    except OSError:
+        procs = None
+    servicos = None
+    if shutil.which("systemctl"):
+        saida = roda(["systemctl", "list-units", "--type=service", "--state=running", "--no-legend", "--plain"], 15)
+        servicos = len([l for l in saida.splitlines() if l.strip()])
+    x["processos"] = {"total": procs, "servicos_rodando": servicos}
+    apps = {}
+    for nome, cmd in (("flatpak_total", ["flatpak", "list", "--app", "--columns=application"]), ("rpm_total", ["rpm", "-qa"]),
+                      ("dpkg_total", ["dpkg-query", "-f", ".\n", "-W"])):
+        if shutil.which(cmd[0]):
+            apps[nome] = len([l for l in roda(cmd, 30).splitlines() if l.strip()])
+    if apps:
+        x["apps"] = apps
+    return x
 
 
 # ------------------------------------------------------------------ perfil: arena, conferencia, gravar, enviar
@@ -968,6 +1128,8 @@ def principal(argv):
         return 0
     elif cmd == "_cabo-filho":
         p = monta(coleta_cabo_filho(rapido), rotulo or os.environ.get("UNIVO_ROTULO") or None)
+    elif cmd == "coletar" and len(args) > 1 and args[1] in ("bluetooth", "hotspot"):
+        p = monta(coleta_bluetooth() if args[1] == "bluetooth" else coleta_hotspot(), rotulo)
     elif cmd == "coletar" and len(args) > 1 and args[1] == "cabo":
         return coleta_cabo(rapido, rotulo)
     elif cmd == "coletar" and len(args) > 1 and args[1] == "pc-rede":

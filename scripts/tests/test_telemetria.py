@@ -198,3 +198,99 @@ def test_coletor_pc_le_as_duas_visoes_do_registro(tel):
     # 20/11/2026: num PowerShell de 32 bits sumiam os programas de 64 bits (17 de 46)
     assert "'Registry64', 'Registry32'" in tel.PS_COLETA
     assert "HKLM:\SOFTWARE\WOW6432Node" not in tel.PS_COLETA
+
+
+BT_FALSO = """Bluetooth Status
+  enabled: true
+  state: ON
+  address: 11:22:33:44:55:66
+  name: Celular do Fulano
+
+AdapterProperties
+  Name: Celular do Fulano
+  MaxConnectedAudioDevices: 2
+  A2dpOffloadEnabled: false
+  Bonded devices:
+    AA:BB:CC:DD:EE:01 [ DUAL ] JBL do Fulano
+    AA:BB:CC:DD:EE:02 [ BR/EDR ] Controle GameSir
+
+Profile: HeadsetService
+  mActiveDevice: null
+Profile: A2dpService
+  mActiveDevice: AA:BB:CC:DD:EE:01
+  mCodecConfig: {codecName:AAC,mCodecType:1}
+Profile: HidHostService
+"""
+
+WIFI_FALSO = """mSoftApTetheredEvents:
+event_type=0,time_stamp_millis=1,num_connected_clients=0,num_connected_clients_on_current_frequency=0,channel_frequency=2422,channel_bandwidth=2,generation=4,
+event_type=2,time_stamp_millis=2,num_connected_clients=3,num_connected_clients_on_current_frequency=3,channel_frequency=5745,channel_bandwidth=4,generation=5,
+event_type=1,time_stamp_millis=3,num_connected_clients=0,num_connected_clients_on_current_frequency=0,channel_frequency=0,channel_bandwidth=0,generation=0,
+mCurrentSoftApConfiguration.SSID="Rede da Escola"
+"""
+TETHER_FALSO = """  Tether state:
+    swlan0 - TetheredState - lastError = 0
+    rndis0 - AvailableState - lastError = 0
+  Current upstream interface(s): [rmnet_data1]
+"""
+NETDEV_FALSO = "  swlan0: 12000000 9000 0 0 0 0 0 0 34000000 8000 0 0 0 0 0 0\n"
+
+
+def test_bluetooth_conta_e_classifica_sem_nome_nem_mac(tel):
+    """05/12/2026: telemetria por Bluetooth para as IAs; nome do aparelho e MAC nunca entram."""
+    b = tel.bluetooth_de_dumpsys(BT_FALSO)
+    assert b == {"estado": "ligado", "pareados": 2, "tipos_pareados": {"DUAL": 1, "BR/EDR": 1},
+                 "perfis": ["A2dp", "Headset", "HidHost"], "audio_simultaneo_max": 2, "a2dp_offload": False,
+                 "audio_ativo": True, "codec_audio": "AAC"}
+    texto = str(b)
+    assert "Fulano" not in texto and "AA:BB" not in texto and "GameSir" not in texto
+
+
+def test_hotspot_clientes_banda_trafego_sem_ssid_nem_ip(tel):
+    h = tel.hotspot_de_dumpsys(WIFI_FALSO, TETHER_FALSO, NETDEV_FALSO)
+    assert h["ligado"] is True and h["compartilha_por"] == ["wifi"]
+    assert h["clientes_no_ultimo_evento"] == 3 and h["banda_ghz"] == 5 and h["largura_canal"] == "80 MHz" and h["geracao_wifi"] == 5
+    assert h["internet_vem_de"] == ["dados"] and h["trafego_mb"] == {"recebido": 12.0, "enviado": 34.0}
+    assert "Escola" not in str(h)
+
+
+def test_perfil_de_bluetooth_passa_na_conferencia(tel):
+    p = tel.monta({"alvo": "android", "origem": "bluetooth", "aparelho": {"modelo": "SM-A125M"},
+                   "bluetooth": tel.bluetooth_de_dumpsys(BT_FALSO)}, "teste")
+    assert "bluetooth" in p and tel.confere(p)
+
+
+# --- 05/12/2026: PC com Linux no pc-cabo/pc-rede (curl ... | python3 -) ---
+def test_lspci_so_placas_de_video_sem_barramento(tel):
+    texto = ("00:00.0 Host bridge: Advanced Micro Devices, Inc. [AMD] Renoir Root Complex\n"
+             "05:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Cezanne (rev c6)\n"
+             "01:00.0 3D controller: NVIDIA Corporation GA107M [GeForce RTX 3050 Mobile] (rev a1)\n")
+    assert tel.gpus_de_lspci(texto) == [{"nome": "Advanced Micro Devices, Inc. [AMD/ATI] Cezanne"},
+                                        {"nome": "NVIDIA Corporation GA107M [GeForce RTX 3050 Mobile]"}]
+
+
+def test_linhas_windows_e_linux_com_a_mesma_chave(tel):
+    win, lin = tel.linhas_para_o_pc("10.0.10.50", "abc")
+    assert win == 'powershell -NoProfile -Command "irm http://10.0.10.50:8765/abc/c | iex"'
+    assert lin == "curl -fsS http://10.0.10.50:8765/abc/l | python3 -"
+
+
+def test_coletor_linux_tira_a_parte_principal_e_devolve_pelo_post(tel):
+    texto = tel.coletor_pc_linux("http://10.0.10.50:8765/abc/r")
+    assert '\nif __name__ == "__main__":\n' not in texto    # nao roda o menu da telemetria no PC
+    assert "coleta_pc(False)" in texto and "'http://10.0.10.50:8765/abc/r'" in texto
+    compile(texto, "coletor", "exec")                         # e Python valido
+
+
+def test_extras_linux_passa_na_conferencia(tel, monkeypatch):
+    saidas = {"lspci": "05:00.0 VGA compatible controller: AMD Cezanne (rev c6)\n",
+              "systemctl": "a.service loaded active running A\nb.service loaded active running B\n",
+              "flatpak": "org.a.A\norg.b.B\n", "rpm": "x\ny\nz\n"}
+    monkeypatch.setattr(tel.shutil, "which", lambda c: c if c in saidas else None)
+    monkeypatch.setattr(tel, "roda", lambda cmd, prazo=20, entrada=None: saidas[cmd[0]])
+    x = tel.extras_linux()
+    assert x["gpu"] == {"placas": [{"nome": "AMD Cezanne"}]}
+    assert x["processos"]["servicos_rodando"] == 2 and x["apps"] == {"flatpak_total": 2, "rpm_total": 3}
+    p = tel.monta({"alvo": "pc", "origem": "linux", "cpu": {"nucleos": 4}, **x}, "pc-linux")
+    tel.confere(p)                                            # lista fechada e nada proibido
+    assert {"gpu", "sistema", "processos", "apps"} <= set(p)

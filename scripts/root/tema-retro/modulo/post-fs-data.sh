@@ -63,5 +63,22 @@ if [ -s "$MODDIR/fonte/univo.ttf" ]; then
     chcon u:object_r:system_file:s0 "$MODDIR/system/fonts/$f" 2>/dev/null
   done
 fi
+# 03/12/2026 (Rafael: "toda a fonte em pixel art programado, numerais tudo mesmo"): as demais fontes latinas do sistema
+# (numeros da Samsung, serifadas, Droid, Source Sans e decorativas) com a Univo; as de largura fixa com a Univo Mono.
+copia() {  # copia ORIGEM ARQUIVO...: so os que existem no sistema
+  o=$1; shift
+  [ -s "$o" ] || return 0
+  for f in "$@"; do
+    [ -f "/system/fonts/$f" ] || continue
+    cp "$o" "$MODDIR/system/fonts/$f"
+    chmod 644 "$MODDIR/system/fonts/$f"
+    chcon u:object_r:system_file:s0 "$MODDIR/system/fonts/$f" 2>/dev/null
+  done
+}
+copia "$MODDIR/fonte/univo.ttf" SECNum-3L.ttf SECNum-3R.ttf DroidSans.ttf DroidSans-Bold.ttf NotoSerif-Regular.ttf NotoSerif-Bold.ttf \
+  NotoSerif-Italic.ttf NotoSerif-BoldItalic.ttf SourceSansPro-Regular.ttf SourceSansPro-Bold.ttf SourceSansPro-Italic.ttf \
+  SourceSansPro-BoldItalic.ttf SourceSansPro-SemiBold.ttf SourceSansPro-SemiBoldItalic.ttf CarroisGothicSC-Regular.ttf ComingSoon.ttf \
+  DancingScript-Regular.ttf DancingScript-Bold.ttf
+copia "$MODDIR/fonte/univo-mono.ttf" DroidSansMono.ttf CutiveMono.ttf
 reg "FONTE ligada: $(ls "$MODDIR/system/fonts" | tr '\n' ' ')"
 exit 0

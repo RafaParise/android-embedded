@@ -16,7 +16,7 @@ Em pe, a imagem larga ocupa a altura da tela e anda para o lado quando o dedo ar
 Por que um app proprio: a tela inicial da Samsung nao informa a rolagem ao papel de parede (medido em 05/11:
 mLastWallpaperX fica em 0.5) e empurra o papel 321 px para cima (mLastWallpaperDisplayOffsetY=-321); o app
 (scripts/celular-kit/papel, `compilar.ps1`) usa o toque e o deslocamento que este script le no dumpsys.
-Imagem padrao: C:\\Users\\passo\\Pictures\\Papel-de-parede\\celular-2844x1600.png. Imagem estreita (em pe) nao rola: so preenche.
+Imagem padrao: C:\\Users\\<usuario>\\Pictures\\Papel-de-parede\\celular-2844x1600.png. Imagem estreita (em pe) nao rola: so preenche.
 Tudo reversivel: `desfazer` volta ao papel comum (a imagem dele continua guardada pelo sistema).
 """
 import argparse

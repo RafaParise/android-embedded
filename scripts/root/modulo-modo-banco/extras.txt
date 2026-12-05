@@ -1,0 +1,20 @@
+# Apps de dinheiro e documento que pedem "feche apps de acesso remoto/acessibilidade" (um pacote por linha).
+# Lista PROPRIA (05/12/2026): a DenyList do Magisk e maior (WhatsApp, Word, Ordoc...) e tirar a acessibilidade nesses
+# apps tiraria o botao Bloquear sem necessidade. App novo de banco: acrescente aqui.
+com.mercadopago.wallet
+com.mercadolibre
+com.santander.app
+br.com.gabba.Caixa
+br.com.bb.android
+com.itau
+com.bradesco
+com.nu.production
+com.picpay
+br.com.intermedium
+com.primety.sodexomobile
+com.raizen.acelera
+br.gov.meugovbr
+br.gov.dataprev.carteiradigital
+br.gov.serpro.cnhe
+br.jus.tse.eleitoral.etitulo
+br.com.bradesco.next
