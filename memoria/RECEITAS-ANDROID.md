@@ -577,9 +577,12 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - Lição: overlay com alvo `android` entregue por módulo Magisk quebra todo app da DenyList. Temas globais de cor e root-com-DenyList não combinam.
 
 ## Gerente do cartão (a12-sd, 03/12/2026)
-- O que é: módulo Magisk que leva ao cartão a dashcam caída na interna (1 dia), fotos/capturas (7), filmes/música (1) e downloads de 50 MB+ (3) (idades de 06/12),
+- O que é: módulo Magisk que leva ao cartão a dashcam caída na interna (1 dia), fotos/capturas (7), filmes/música (1) e TODO download
+  com 1 dia, menos documento (pdf, doc, planilha, txt, csv, json, chaves: ficam na interna, que é criptografada) (08/12),
   conferindo md5 com o cache descartado; apps e dados de app ficam SEMPRE na interna. Roda de hora em hora carregando, frio, com o
-  Open Camera fechado e tela apagada OU 15 min sem toque; interna ≥ 85% = emergência (até fora da tomada, bateria ≥ 30%).
+  Open Camera fechado; com a tela acesa e em uso faz um ciclo LEVE (até 512 MB, disco e CPU em prioridade mínima; 08/12);
+  interna ≥ 85% = emergência (até fora da tomada, bateria ≥ 30%); cartão ≥ 95% = para e o resto fica na interna.
+  Apps e dados de app NUNCA vão ao cartão (cartão adotado corrompeu arquivos e apps perderam dados em 27-28/10).
 - Ver: `sh /data/adb/modules/a12-sd/sd-gerente.sh estado` (root) ou, no PC, `python3 scripts/root/sd-gerente.py estado`.
 - Ligar de verdade: só pelo PC (`sd-gerente.py ligar`), que confere cada arquivo contra o backup do PC (copia-a12.py).
 - O Univo NÃO liga, NÃO desliga e NÃO desfaz (root é do Claude local): se o Rafael pedir, mande para a caixa de recados.
@@ -763,6 +766,11 @@ Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
 - No app Univo: comece com `termux:` (ou só peça um arquivo: "gere um PDF...", "crie uma planilha...") e o univo-core do
   Termux faz na pasta `~/univo-chat/trabalho/ID_DA_CONVERSA`; os arquivos voltam como anexo para baixar.
 - No Termux: `univo-chat entregar ARQUIVO "texto"` põe o arquivo na conversa "Do Termux" do app.
+- **Um só (08/12/2026, provado no A12):** a conversa do app que foi ao Termux vira a sessão `chat-ID` do univo-core e
+  continua lá: as mensagens seguintes dela vão direto ao univo-core, com a memória da conversa. No Termux,
+  `univo --retomar chat-13` continua a mesma conversa. O caminho contrário também vale: toda sessão do `univo`/`ia` do
+  Termux aparece no app como "Terminal: <primeira frase>" (só falas, sem o rastro das ferramentas) e cresce quando a
+  sessão cresce; escrever nela pelo app continua a sessão. Sessões: `~/.local/share/univo-core/sessoes/`.
 - Terminal: o atalho Univo-Core abre o terminal; `ia`, `univo` ou `univo-core` entram na IA; sair volta ao terminal.
 - Cofre de senhas: `cofre estado|ligar|desligar|endereco|copia` (memoria/COFRE-SENHAS.md). Nunca ler senha.
 
@@ -785,13 +793,25 @@ Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
   Senhas do Edge: `--edge ARQ.csv` (ele exporta). Cofre recusou o login? Olhar `~/cofre/logs/vaultwarden.log` no A12
   (07/12: era um PONTO no fim do e-mail). O Univo nunca lê nem digita a senha mestra.
 
+## TV Philco sem fio e gerente do cartão: consertos de 08/12/2026
+- TV travando ~0,2 s a cada segundo: o vigia do `tv-sem-fio.py` consultava o KWin (`kscreen-doctor`) a cada segundo.
+  Agora só até ajustar; depois olha o app e o link Wi-Fi Direct no /sys. Medir: sonda de envio (tx_bytes do p2p-wlp4s0-N a
+  cada 0,2 s; queda = <30% da média). O `desligar` só mata o vigia de verdade (argv em /proc), não qualquer texto.
+- Gerente do cartão parado em "câmera aberta" com o Open Camera só vivo no fundo: agora vale a lista "Active Camera
+  Clients" do `dumpsys media.camera` (`[]` = livre). Instalado no A12 em 08/12 ~10:05.
+
 ## ARENA: jogos do celular no PC (07-08/12/2026)
 - A biblioteca está no cartão do A12: `/storage/1A2B-3C4D/ARENA-jogos` (255 GB: PS2 142, PS3 50, PSP 15, XBOX360 15...).
 - Levar ao PC: `bash scripts/arena-copiar-do-celular.sh` (sistemas leves) ou `... "PSP" "Wii"`; arquivo a arquivo com
   reserva em outro disco: `ARENA_RESERVA=/var/mnt/hdd1tb/ARENA-jogos ARENA_PULAR="nome" ... --por-arquivo PS2`.
   Só copia, nunca apaga; para antes de o NVMe ficar com menos de 15 GB.
-- ISO de PS2 -> CHD (sem perda, menor): `bash scripts/arena-iso-para-chd.sh PASTA` (apaga a ISO do PC só depois do
-  `chdman verify`; a do celular fica).
+- ISO de PS2 -> CHD (sem perda, menor): `systemd-run --user -p MemoryMax=3G bash scripts/arena-iso-para-chd.sh PASTA`
+  (apaga a ISO do PC só depois do `chdman verify`; a do celular fica). 08/12: grava em `.chd.parcial` e só renomeia depois
+  do verify (o OOM killer matava o chdman de 12 threads com 5,9 GB e deixava CHD pela metade); `CHD_NUCLEOS` = 1 (3 núcleos = 2,6 GB de RAM; 1 = 1,2 GB); confere
+  espaço (ISO + 3 GB) antes de converter. CHD sem checksum ao lado da ISO = pela metade: o script refaz.
+  ATENÇÃO (08/12): o chdman 0.289 do brew cresce sem limite de memória (1 núcleo: >4,5 GB em 3 min; >6 GB no
+  Champions of Norrath) e o OOM o mata. Champions, Naruto UN4, Black e Star Wars TFU ficaram em ISO (o PCSX2 lê igual).
+  Só tentar de novo com outro chdman, sempre com `-p MemoryMax=`.
 - No PC o ARENA procura em `~/Jogos/ARENA-jogos` e `/var/mnt/hdd1tb/ARENA-jogos` (dados/config.json, pastas_de_procura).
   Perfil gráfico "automático" (rebaixa sozinho se travar). Lossless/lsfg-vk DESLIGADO para emulador (só soma atraso a
   60 fps); jogo travado em 30: `LSFG_PROCESS=arena-2x`. Saves do RetroArch do celular já juntados aos do PC.

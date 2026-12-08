@@ -106,11 +106,28 @@ def test_sem_carga_ou_quente_nao_mexe(sd, ajuste, motivo):
     assert motivo in s and velho.exists() and not any(sd.cartao.rglob("x.mp3"))
 
 
-def test_tela_acesa_e_cartao_cheio_nao_mexem(sd):
+def test_cartao_cheio_nao_mexe_e_tudo_fica_na_interna(sd):
     sd.ligar()
     velho = sd.arquivo("Music/m.mp3", 30)
-    assert "em uso" in sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "2"})[1]
     assert "acima de 95%" in sd.roda("ciclo", env_extra={"SD_USO_CARTAO": "96"})[1]
+    assert velho.exists()
+
+
+# ---- 08/12/2026 (Rafael: "sempre mandar o resto para o cartao"): com a tela acesa e em uso, carregando, roda um ciclo LEVE
+def test_tela_acesa_e_em_uso_roda_leve_com_teto(sd):
+    sd.ligar()
+    a = sd.arquivo("Music/a.mp3", 30, os.urandom(300 * 1024))
+    b = sd.arquivo("Music/b.mp3", 30, os.urandom(300 * 1024))
+    rc, s = sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "2", "SD_MAX_KB_LEVE": "400"})
+    assert rc == 0 and "leve" in s
+    assert [a.exists(), b.exists()].count(False) == 1, "o teto do ciclo leve (400 KB) deixa um para a proxima"
+
+
+def test_tela_acesa_sem_carga_continua_sem_rodar(sd):
+    sd.ligar()
+    (sd.bat / "status").write_text("Discharging\n")
+    velho = sd.arquivo("Music/m.mp3", 30)
+    assert "nao esta carregando" in sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "2"})[1]
     assert velho.exists()
 
 
@@ -317,12 +334,18 @@ def _esparso(caminho, mb, dias, agora):
     os.utime(caminho, (agora - dias * DIA, agora - dias * DIA))
 
 
-def test_download_so_leva_arquivo_grande_documento_fica_criptografado(sd):
+def test_download_leva_tudo_depois_de_1_dia_menos_documento(sd):
+    """08/12/2026: todo download vai ao cartao (o pedido do Rafael); documento fica na interna, que e criptografada."""
     sd.ligar()
     doc = sd.arquivo("Download/holerite.pdf", 60)
+    planilha = sd.arquivo("Download/notas.XLSX", 60)
+    pequeno = sd.arquivo("Download/musica.zip", 2)
+    hoje = sd.arquivo("Download/novo.zip", 0)
     _esparso(sd.interna / "Download" / "instalador.iso", 60, 20, sd.agora)
     sd.roda("ciclo")
-    assert doc.exists() and (sd.cartao / "Download" / "instalador.iso").exists()
+    assert doc.exists() and planilha.exists() and hoje.exists()
+    assert not pequeno.exists() and (sd.cartao / "Download" / "musica.zip").exists()
+    assert (sd.cartao / "Download" / "instalador.iso").exists()
 
 
 def test_dashcam_interna_vai_para_dashcam_do_cartao_no_dia_seguinte(sd):
@@ -456,4 +479,36 @@ def test_ciclo_vira_evento_para_as_ias(sd):
     sd.roda("ciclo", env_extra={"SD_SPOOL": str(sp), "SD_CAMERA": "1"})
     ev = [json.loads(l) for f in sp.glob("*.jsonl") for l in f.read_text().splitlines()]
     assert ev[0]["nome"] == "sd_gerente" and ev[0]["detalhe"]["acao"] == "levou" and ev[0]["detalhe"]["arquivos"] == 1
+    assert ev[0]["detalhe"]["leve"] == 0
     assert ev[1]["detalhe"] == {"acao": "nao_rodou", "motivo": "camera_aberta", "interna_uso_pct": 50}
+
+
+def _bin_falso(sd, camera, pidof_ok):
+    b = sd.tmp / "binfalso"
+    b.mkdir(exist_ok=True)
+    (b / "dumpsys").write_text("#!/bin/sh\n" + (f"printf 'outra coisa\\nActive Camera Clients:\\n{camera}\\nAllowed user IDs: 0\\n'\n" if camera is not None else "exit 1\n"))
+    (b / "pidof").write_text(f"#!/bin/sh\nexit {0 if pidof_ok else 1}\n")
+    for f in b.iterdir():
+        f.chmod(0o755)
+    return b
+
+
+def test_open_camera_no_fundo_sem_usar_a_camera_nao_trava_o_gerente(sd):
+    """08/12/2026: processo vivo no fundo + lista de clientes ativos vazia = a camera NAO esta em uso."""
+    sd.ligar()
+    sd.arquivo("DCIM/Camera/a.jpg", 40)
+    rc, s = sd.roda("ciclo", env_extra={"SD_CAMERA": ""}, path_extra=_bin_falso(sd, "[]", pidof_ok=True))
+    assert "camera aberta" not in s, s
+
+
+def test_camera_em_uso_de_verdade_segura_o_gerente(sd):
+    sd.ligar()
+    rc, s = sd.roda("ciclo", env_extra={"SD_CAMERA": ""},
+                    path_extra=_bin_falso(sd, "[(Camera ID: 0, Cost: 100, PID: 4321, Score: 0, State: 0)]", pidof_ok=True))
+    assert "camera aberta" in s, s
+
+
+def test_sem_lista_da_camera_fica_o_jeito_antigo(sd):
+    sd.ligar()
+    rc, s = sd.roda("ciclo", env_extra={"SD_CAMERA": ""}, path_extra=_bin_falso(sd, None, pidof_ok=True))
+    assert "camera aberta" in s, s

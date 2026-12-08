@@ -634,3 +634,54 @@ def test_entregar_do_termux_poe_o_arquivo_numa_conversa_do_chat(uc, tmp_path):
     assert st == 200 and v == b"ok"
     cid2, _ = m.entregar_do_termux(arq)                          # a mesma conversa "Do Termux" junta as entregas
     assert cid2 == cid
+
+
+# ---- 08/12/2026 (Rafael: "o chat e o univo do Termux devem ser um so e vice-versa"): a MESMA conversa nos dois lados
+def test_conversa_do_chat_vira_sessao_do_univo_core_e_continua_nela(uc, monkeypatch):
+    m, pedir, tmp = uc
+    sess = tmp / "sessoes"
+    monkeypatch.setattr(m, "SESSOES", sess)
+    chamadas = []
+
+    def falso_rodar(cmd, limite=180, cwd=None):
+        if cmd[-1] == "cerebro":
+            return 0, ""
+        chamadas.append(cmd)
+        return 0, "feito"
+    monkeypatch.setattr(m, "rodar", falso_rodar)
+    st, r = pedir("POST", "/api/enviar", {"texto": "termux: gere o relatorio em PDF"})
+    cid = r["conversa"]
+    arq = str(sess / f"chat-{cid}.jsonl")
+    assert "--retomar" in chamadas[0] and chamadas[0][chamadas[0].index("--retomar") + 1] == arq
+    antes = len(FalsoOmni.pedidos)
+    st, r2 = pedir("POST", "/api/enviar", {"texto": "e agora resuma em 3 linhas", "conversa": cid})
+    assert r2["resposta"]["cerebro"] == "univo-core" and len(FalsoOmni.pedidos) == antes, "conversa ligada fica no univo-core"
+    assert chamadas[1][chamadas[1].index("--retomar") + 1] == arq
+
+
+def test_sessao_do_termux_aparece_no_chat_e_atualiza_quando_cresce(uc, monkeypatch):
+    m, pedir, tmp = uc
+    sess = tmp / "sessoes"
+    sess.mkdir()
+    monkeypatch.setattr(m, "SESSOES", sess)
+    f = sess / "20261208-010000.jsonl"
+    linhas = [{"role": "user", "content": "liste meus projetos"},
+              {"role": "assistant", "content": "", "tool_calls": [{"id": "1"}]},
+              {"role": "tool", "content": "saida da ferramenta"},
+              {"role": "assistant", "content": "Tem 5 projetos."}]
+    f.write_text("\n".join(json.dumps(l) for l in linhas) + "\n", encoding="utf-8")
+    st, lista = pedir("GET", "/api/conversas")
+    conv = [c for c in lista if c["titulo"].startswith("Terminal: ")]
+    assert len(conv) == 1 and conv[0]["titulo"] == "Terminal: liste meus projetos"
+    st, c = pedir("GET", f"/api/conversa?id={conv[0]['id']}")
+    assert [(x["papel"], x["texto"]) for x in c["mensagens"]] == [("rafael", "liste meus projetos"), ("univo", "Tem 5 projetos.")]
+    with f.open("a", encoding="utf-8") as h:
+        h.write(json.dumps({"role": "user", "content": "[Pedido do Rafael pelo Univo Chat (o app). Trabalhe na pasta X.]\n\nqual o maior?"}) + "\n")
+        h.write(json.dumps({"role": "assistant", "content": "O Ordoc."}) + "\n")
+    import os, time as t
+    os.utime(f, (t.time() + 5, t.time() + 5))
+    st, lista = pedir("GET", "/api/conversas")
+    st, c = pedir("GET", f"/api/conversa?id={conv[0]['id']}")
+    assert [(x["papel"], x["texto"]) for x in c["mensagens"]][-2:] == [("rafael", "qual o maior?"), ("univo", "O Ordoc.")]
+    st, lista = pedir("GET", "/api/conversas")
+    assert len([x for x in lista if x["titulo"].startswith("Terminal: ")]) == 1, "nao duplica"

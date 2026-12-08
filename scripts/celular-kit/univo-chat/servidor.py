@@ -38,6 +38,11 @@ LOCAL = os.environ.get("UC_LOCAL", "127.0.0.1:20129")
 ENV_PC = Path(os.environ.get("UC_CHAVE_PC", str(HOME / ".qwen" / ".env")))
 CHAVE_LOCAL = Path(os.environ.get("UC_CHAVE_LOCAL", str(HOME / ".omniroute" / "cliente-local.key")))
 PRONTO = Path(os.environ.get("UC_PRONTO", str(HOME / ".omniroute" / "pronto")))
+# 08/12/2026 (pedido do Rafael: "o chat e o univo do Termux devem ser um so"): as sessoes do univo-core (o `univo` do Termux)
+# aparecem no chat como "Terminal: ..." e a conversa do chat que foi ao Termux vira a sessao chat-<id>.jsonl, que continua
+# tanto no app quanto no Termux (`univo --retomar chat-<id>`).
+SESSOES = Path(os.environ.get("UC_SESSOES", str(HOME / ".local" / "share" / "univo-core" / "sessoes")))
+RE_ENVELOPE = re.compile(r"^\[Pedido do Rafael pelo Univo Chat[^\n]*\]\n\n", re.S)
 QWEN_MD = Path(os.environ.get("UC_QWEN", str(HOME / ".qwen" / "QWEN.md")))
 MEMORIA = Path(os.environ.get("UC_MEMORIA", str(HOME / "kit" / "memoria" / "topicos")))  # a memoria local do Univo (comando memoria)
 # 05/12/2026: o chat le o que o `ia` ja le: o ajuste de humor e as licoes (as do Claude valem mais). Fim de cada topico, com teto.
@@ -76,7 +81,72 @@ def banco():
       CREATE TABLE IF NOT EXISTS conversas (id INTEGER PRIMARY KEY, titulo TEXT, criada REAL, atualizada REAL);
       CREATE TABLE IF NOT EXISTS mensagens (id INTEGER PRIMARY KEY, conversa INTEGER, papel TEXT, texto TEXT,
                                             anexos TEXT DEFAULT '[]', quando REAL, cerebro TEXT DEFAULT '');""")
+    if "sessao" not in {r[1] for r in c.execute("PRAGMA table_info(conversas)")}:
+        c.execute("ALTER TABLE conversas ADD COLUMN sessao TEXT DEFAULT ''")
+        c.commit()
     return c
+
+
+def sessao_da_conversa(c, cid):
+    """Arquivo de sessao do univo-core ligado a conversa (cria o nome chat-<id>.jsonl na primeira vez)."""
+    r = c.execute("SELECT sessao FROM conversas WHERE id=?", (cid,)).fetchone()
+    if r and r["sessao"]:
+        return Path(r["sessao"])
+    arq = SESSOES / f"chat-{cid}.jsonl"
+    c.execute("UPDATE conversas SET sessao=? WHERE id=?", (str(arq), cid))
+    return arq
+
+
+def _mensagens_da_sessao(arq):
+    """So o que o Rafael e o Univo disseram (sem ferramentas nem o envelope do app)."""
+    saida = []
+    try:
+        linhas = arq.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return saida
+    for l in linhas:
+        try:
+            d = json.loads(l)
+        except ValueError:
+            continue
+        txt = d.get("content") if isinstance(d, dict) else None
+        if not isinstance(txt, str) or not txt.strip():
+            continue
+        if d.get("role") == "user":
+            saida.append(("rafael", RE_ENVELOPE.sub("", txt).strip()))
+        elif d.get("role") == "assistant":
+            saida.append(("univo", txt.strip()))
+    return saida
+
+
+def importar_sessoes_terminal(c):
+    """Espelha as sessoes do Termux (fora as chat-*) como conversas "Terminal: ..."; refaz so a que cresceu."""
+    if not SESSOES.is_dir():
+        return
+    for arq in sorted(SESSOES.glob("*.jsonl"))[-100:]:
+        if arq.name.startswith("chat-"):
+            continue
+        try:
+            mtime = arq.stat().st_mtime
+        except OSError:
+            continue
+        r = c.execute("SELECT id, atualizada FROM conversas WHERE sessao=?", (str(arq),)).fetchone()
+        if r and (r["atualizada"] or 0) >= mtime:
+            continue
+        msgs = _mensagens_da_sessao(arq)
+        if not msgs:
+            continue
+        if r:
+            cid = r["id"]
+            c.execute("DELETE FROM mensagens WHERE conversa=?", (cid,))
+        else:
+            primeira = next((t for p, t in msgs if p == "rafael"), "sessao")
+            cid = c.execute("INSERT INTO conversas (titulo, criada, atualizada, sessao) VALUES (?,?,?,?)",
+                            ("Terminal: " + primeira[:50], mtime, mtime, str(arq))).lastrowid
+        c.executemany("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro) VALUES (?,?,?,?,?)",
+                      [(cid, p, t, mtime, "univo-core") for p, t in msgs])
+        c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (mtime, cid))
+    c.commit()
 
 
 def nome_seguro(nome):
@@ -496,8 +566,10 @@ def responder_com_terminal(c, cid, mid, meta, pedido, anexos):
     instr = (f"[Pedido do Rafael pelo Univo Chat (o app). Trabalhe na pasta {pasta}: salve AQUI todo arquivo que ele pedir "
              f"(documento, planilha, script...), que eu entrego no chat para ele baixar. Os anexos dele ja estao nela. "
              f"Responda curto, dizendo o que fez e o nome dos arquivos.]\n\n{pedido}")
+    arq = sessao_da_conversa(c, cid)
+    c.commit()
     rodar(["bash", IA, "cerebro"], limite=120)          # PC pela Tailscale ou a reserva em 127.0.0.1:20128 (o univo-core usa)
-    cod, saida = rodar(["bash", UNIVO, "-p", instr], limite=900, cwd=pasta)
+    cod, saida = rodar(["bash", UNIVO, "--retomar", str(arq), "-p", instr], limite=900, cwd=pasta)
     linhas = [l for l in saida.splitlines() if not l.startswith("  > ")]   # o rastro das ferramentas fica so no Termux
     texto = "\n".join(linhas).strip()[-6000:] or "(o univo-core terminou sem texto)"
     if cod != 0:
@@ -812,6 +884,10 @@ class Pedido(BaseHTTPRequestHandler):
         c = banco()
         try:
             if rota == "/api/conversas":
+                try:
+                    importar_sessoes_terminal(c)
+                except (sqlite3.Error, OSError) as e:          # espelho do Termux nunca derruba a lista do chat
+                    print("sessoes do Termux:", e, file=sys.stderr)
                 return self.resposta(200, [dict(r) for r in c.execute(
                     "SELECT id, titulo, atualizada FROM conversas ORDER BY atualizada DESC LIMIT 200")])
             if rota == "/api/conversa":
@@ -923,6 +999,9 @@ def enviar(c, d, emitir=None):
     if acao:
         return responder_com_acao(c, cid, mid, meta, acao)
     terminal = pedido_de_terminal(texto)
+    ligada = c.execute("SELECT sessao FROM conversas WHERE id=?", (cid,)).fetchone()["sessao"]
+    if ligada and not terminal:
+        terminal = texto or "veja o anexo"      # conversa ligada ao Termux continua no univo-core (memoria da sessao)
     if terminal:
         return responder_com_terminal(c, cid, mid, meta, terminal, anexos)
     fotos = [f for f, _, mime in anexos if (mime or "").startswith("image/")]

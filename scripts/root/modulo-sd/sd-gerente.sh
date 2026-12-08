@@ -63,7 +63,18 @@ ocioso_min() { # minutos desde o ultimo toque (mLastUserActivityTime e uptime em
   case "$u$up" in ''|*[!0-9]*) echo 0; return ;; esac
   echo $(( (up - u / 1000) / 60 ))
 }
-camera_aberta() { [ -n "${SD_CAMERA:-}" ] && { [ "$SD_CAMERA" = 1 ]; return; }; pidof net.sourceforge.opencamera >/dev/null 2>&1; }
+# 08/12/2026: o Open Camera fica com o processo vivo no fundo SEM usar a camera e o gerente passou a manha toda em
+# "camera aberta". Vale a lista de clientes ATIVOS do servico de camera; sem essa lista (dumpsys falhou), o jeito antigo.
+camera_aberta() {
+  [ -n "${SD_CAMERA:-}" ] && { [ "$SD_CAMERA" = 1 ]; return; }
+  # direto no cano: no A12 o printf e externo e o texto do dumpsys estoura "Argument list too long" (medido)
+  c=$(dumpsys media.camera 2>/dev/null | sed -n '/^Active Camera Clients:/{n;p;q;}')
+  case "$c" in
+    '') pidof net.sourceforge.opencamera >/dev/null 2>&1 ;;   # sem a lista: o jeito antigo
+    '[]') return 1 ;;
+    *) return 0 ;;
+  esac
+}
 emergencia() { [ "$(uso_interna)" -ge "${SD_EMERGENCIA:-85}" ]; }
 tela_apagada() {
   [ -n "${SD_TELA_APAGADA:-}" ] && { [ "$SD_TELA_APAGADA" = 1 ]; return; }
@@ -81,7 +92,7 @@ pode_rodar() { # motivo de NAO rodar (vazio = pode)
     carregando || [ "$(nivel)" -ge 30 ] || { echo "nao esta carregando (interna cheia, mas bateria $(nivel)%)"; return; }
   else
     carregando || { echo "nao esta carregando"; return; }
-    tela_apagada || [ "$(ocioso_min)" -ge "${SD_PARADO_MIN:-15}" ] || { echo "tela acesa e em uso (toque ha $(ocioso_min) min)"; return; }
+    # 08/12/2026: tela acesa e em uso nao impede mais: o ciclo() roda LEVE (teto menor, disco e CPU em prioridade minima)
   fi
   [ "$(uso_cartao "$c")" -lt 95 ] || { echo "cartao acima de 95%"; return; }
 }
@@ -93,8 +104,11 @@ regras() { # pasta_interna|pasta_cartao|idade_dias[|tamanho_minimo_KB]  (arquivo
   # 06/12: idades menores (interna quase vazia) e Pictures/Univo (imagens que o app do Univo salva)
   printf '%s\n' "DCIM/OpenCamera|Dashcam|1" "DCIM/Camera|DCIM/Camera|7" "DCIM/Screenshots|DCIM/Screenshots|7" \
     "Movies|Movies|1" "Music|Music|1" "Pictures/WhatsApp|Pictures/WhatsApp|7" "Pictures/Univo|Pictures/Univo|7" \
-    "Download|Download|3|51200"
+    "Download|Download|1||$DOCS"
 }
+# 08/12/2026 (Rafael: "downloads sempre no cartao"): o cartao NAO e criptografado; documento (pode ter dado pessoal) fica
+# na interna. 5o campo da regra = extensoes que ficam (minusculas, separadas por virgula).
+DOCS=pdf,doc,docx,odt,rtf,xls,xlsx,ods,csv,txt,json,ppt,pptx,odp,key,kdbx,pem,p12,pfx,vcf
 idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo (06/12: nunca MAIS tarde que a regra; antes, a 85%
   # a dashcam de 1 dia virava 3)
   u=$(uso_interna)
@@ -155,7 +169,7 @@ leva() { # $1 origem $2 destino -> 0 levado | 1 ficou (motivo no log)
     d=$(livre_nome "$d")
   fi
   p="$d.sdparcial"
-  cp "$o" "$p" 2>/dev/null || { rm -f "$p"; anota "FICOU (copia falhou) $o"; return 1; }
+  $NICE cp "$o" "$p" 2>/dev/null || { rm -f "$p"; anota "FICOU (copia falhou) $o"; return 1; }
   descarta_cache
   mo=$(md5 "$o"); mp=$(md5 "$p"); t1=$(stat -c '%s %Y' "$o" 2>/dev/null)
   if [ -z "$mo" ] || [ "$mo" != "$mp" ] || [ "$t0" != "$t1" ] || [ "$(stat -c %s "$p")" != "${t0% *}" ]; then
@@ -173,7 +187,8 @@ passada() { # $1 = 1 leva de verdade | 0 so anota
   [ -n "$c" ] || { echo "0 0 0"; return; }
   agora_s=$(agora)
   regras > "$DADOS/regras.$$"
-  while IFS='|' read -r de para idade minkb; do
+  teto=$MAX_KB; [ "${LEVE:-0}" = 1 ] && teto=${SD_MAX_KB_LEVE:-524288}   # leve: 512 MB por ciclo
+  while IFS='|' read -r de para idade minkb fora; do
     [ -d "$INTERNA/$de" ] || continue
     id=$(idade_ajustada "$idade"); limite=$((agora_s - id * 86400))
     find "$INTERNA/$de" -type f ! -name '.*' ! -name '*.sdparcial' ! -name '*.tmp' ! -name '*.part' ! -name '*.crdownload' 2>/dev/null > "$lista"
@@ -185,9 +200,14 @@ passada() { # $1 = 1 leva de verdade | 0 so anota
       [ -z "$nm" ] && [ "$m" -gt $((agora_s - ${SD_FRESCO_MIN:-30} * 60)) ] && continue
       [ -n "$nm" ] && [ "$nm" -lt "$m" ] && m=$nm   # a mais antiga das duas datas
       [ "$m" -le "$limite" ] || continue
-      [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$MAX_KB" ] || break 2
+      [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$teto" ] || break 2
+      if [ -n "$fora" ]; then
+        ext=$(printf '%s' "${o##*.}" | tr 'A-Z' 'a-z')
+        case ",$fora," in *",$ext,"*) continue ;; esac
+      fi
       s=$(stat -c %s "$o"); k=$(echo "$s" | awk '{printf "%d", ($1 + 1023) / 1024}')
       [ -n "$minkb" ] && [ "$k" -lt "$minkb" ] && continue
+      [ "${LEVE:-0}" = 1 ] && [ $((b + k)) -gt "$teto" ] && [ "$n" -gt 0 ] && break 2
       rel=${o#"$INTERNA/$de"}; d="$c/$para$rel"
       if [ "$real" = 1 ]; then
         carregando || { emergencia && [ "$(nivel)" -ge 30 ]; } || { anota "parou no meio: tirou da carga"; break 2; }
@@ -215,9 +235,15 @@ ciclo() { # $1 = forca simular (1)
     if [ -n "$motivo" ]; then r="$(data_txt) nao rodou: $motivo"
       tel sd_gerente "{\"acao\":\"nao_rodou\",\"motivo\":\"$(echo "$motivo" | sed 's/ (.*//' | tr ' ' '_' | tr -cd 'a-z0-9_' | cut -c1-40)\",\"interna_uso_pct\":$(uso_interna)}"
     else
+      LEVE=0; NICE=""
+      emergencia || tela_apagada || [ "$(ocioso_min)" -ge "${SD_PARADO_MIN:-15}" ] || LEVE=1
+      if [ "$LEVE" = 1 ]; then
+        command -v nice >/dev/null 2>&1 && NICE="nice -n 19"
+        command -v ionice >/dev/null 2>&1 && NICE="$NICE ionice -c 3"
+      fi
       # shellcheck disable=SC2046
-      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1024 )) MB para o cartao; ficaram $3 (ver log)"
-      tel sd_gerente "{\"acao\":\"levou\",\"arquivos\":$1,\"mb\":$(( $2 / 1024 )),\"ficaram\":$3,\"interna_uso_pct\":$(uso_interna)}"; fi
+      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1024 )) MB para o cartao; ficaram $3 (ver log)$([ "$LEVE" = 1 ] && echo " [ciclo leve: tela em uso]")"
+      tel sd_gerente "{\"acao\":\"levou\",\"arquivos\":$1,\"mb\":$(( $2 / 1024 )),\"ficaram\":$3,\"leve\":$LEVE,\"interna_uso_pct\":$(uso_interna)}"; fi
   fi
   echo "$r" > "$DADOS/ultimo"; anota "${r#* * }"; echo "$r"
   rmdir "$DADOS/trava" 2>/dev/null; trap - EXIT INT TERM

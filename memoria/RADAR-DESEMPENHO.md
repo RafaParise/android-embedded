@@ -126,3 +126,24 @@ Fontes:
   interno; só o Gecko (Fennec) olha o nome, e já foi resolvido pelo `about:config` (Univo 5x7). Nada a gravar no tema-retro.
 - Conclusão: com root, o teto de desempenho do A12 neste uso já está no kernel padrão. Ganho real só vem de tirar carga
   (o modo Servidor desligado longe do PC já faz isso sozinho; ver PEDIDOS-05-12 item E).
+
+## Otimização com as implementações novas: medida de 08/12/2026 ~01:05–01:20 (pedido do Rafael: "compare com o que é agora")
+[Certo: medido no A12 por `saude.py`, adb e ssh do Termux; no PC por `free`, `/proc/*/status` e o log do OmniRoute]
+- **A12, nada a cortar:** térmica 0, PSI de memória 0%, RAM disponível 1,2 GB, zram 5,8:1, 3 mortes por memória em 1 h.
+  O "espaço CAIU 5,1 GB desde 06/12" do painel são ~18 apps atualizados em 2 dias (Play, WebView, Instagram, módulos
+  Mainline, Bitwarden, Ordoc, Botões) e a recompilação deles; WhatsApp Business cresceu só 21 MB; o Termux mudou 311 MB.
+  Livre 22 GB (43%), cartão com 120 GB livres. Maior peso de RAM: o OmniRoute de reserva (node 379 MB, de propósito).
+  Sobras pequenas sem efeito (não apaguei): `~/omniroute-3.8.52.tgz` 110 MB e o pacote `ollama` do Termux (o `ia` não usa).
+- **PC, o problema real era o swap:** zram 5,7 de 5,9 GB (98%), RAM livre mínima de 184 MB em 24 h (é o que matou a VM).
+  Antes: swap 5744 MB, disponível 4635 MB. Fechei 2 Chromium escondidos que EU deixei abertos (testes de política do Edge):
+  depois, swap 4983 MB, disponível 4936 MB (−760 MB de swap).
+  Peso que fica, por escolha: chroma do claude-mem 1,3 GB (792 MB RAM + 500 MB swap; índice de 1,1 GB em disco) — a busca
+  por significado da memória custa isso; desligar (`CLAUDE_MEM_CHROMA_ENABLED=false`) é decisão do Rafael.
+- **Combos da IA (o maior ganho de resposta):** no uso real das últimas 24 h, cloudflare-playground acertou 15%, nvidia 0%
+  (chave recusada, 403: pendência do Rafael), gemini 26%; groq e openrouter 100%. O teste de uma chamada passava e o combo
+  os punha na frente: cada falha somava espera antes do próximo modelo, e o duckduckgo-web abre um Chromium de ~460 MB por
+  chamada. Agora `atualizar_combos.py` lê o log do OmniRoute e põe quem falha (≥30 chamadas, <50%) depois dos confiáveis.
+  Antes -> depois (01:30, combos no PC e no A12): codigo cfp/ddgw/nvidia na frente -> ddgw 120b (77%), groq 120b, groq 20b;
+  texto 7x cfp (15%) -> groq 120b, groq 20b, depois cfp; aulas e rapido -> groq 120b primeiro (100% no uso real).
+- **Telemetria:** fonte nova `pc.ia` (univo-telemetria): "IA: o provedor X falhou N de M chamadas (HTTP 403: acesso
+  negado...)" no resumo do começo de sessão.

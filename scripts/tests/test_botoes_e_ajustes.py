@@ -1,4 +1,5 @@
 """Testes do botoes-e-ajustes.py: botao sem app fica fora, listas somam sem repetir, menu do desenvolvedor nunca e mexido."""
+import pathlib
 import importlib.util
 from pathlib import Path
 
@@ -27,3 +28,11 @@ def test_nunca_mexe_no_menu_do_desenvolvedor_nem_repete_botao():
     assert all(k != "development_settings_enabled" for _, k, _ in m.AJUSTES)
     todos = [t for p in m.PAGINAS.values() for t in p]
     assert len(todos) == len(set(todos))
+
+
+def test_teto_do_aguarde_e_do_tamanho_da_acao():
+    """08/12/2026: Termux morto no meio deixava o botao 5 min em "aguarde..."; agora local 1 min, servidor 2, PC 5."""
+    t = (pathlib.Path(__file__).resolve().parents[2] / "apps" / "botoes" / "src" / "br" / "kit" / "botoes" / "TileTermux.java").read_text(encoding="utf-8")
+    assert "protected long tetoMs()" in t and "return 60_000;" in t and "return 120_000;" in t and "return 300_000;" in t
+    assert 'putLong("teto." + nome(), tetoMs())' in t, "o toque grava o teto do botao"
+    assert 'p.getLong("teto." + nome, OCUPADO_MS)' in t, "o ocupado() le o teto gravado (5 min se faltar)"

@@ -31,6 +31,10 @@
                                                               ESTENDER e TV fora de 16:9 vai ao melhor 16:9 dela (tarefa do
                                                               Windows no logon; `instalar` ja liga agora)
   python scripts/segunda-tela.py status                       mostra o que esta pronto
+  LINUX (08/12/2026, "um so" para segunda tela e controle do celular): `pc` = o celular vira MONITOR EXTRA pelo aFreeRDP
+  (parise-linux/scripts/tela-extra.sh: monitor virtual NOVO do KDE na porta 3390; `pc --som` manda o som junto); `pc --sunshine`
+  = Sunshine + Moonlight (com.limelight no A12): ESPELHA a tela, mais fluido, bom para jogo; `pc-parar` fecha os dois; `tv [ligar|desligar|alternar|status]` = TV sem fio do
+  Linux (tv-sem-fio.py, Miracast); `status` mostra tudo junto.
   (sem argumento: menu)
 
 Conexao: cabo, se estiver ligado; senao a Tailscale pela porta 5555 do adb (adb-remoto.py), que vale no Wi-Fi e nos dados
@@ -1074,13 +1078,50 @@ def pc(usb=False):
 
 
 def pc_parar():
+    if LINUX and TELA_EXTRA.is_file():
+        print(_sh(["bash", str(TELA_EXTRA), "desligar"], 30)[1])
     _sunshine_servico("stop")
     print("Sunshine parado.")
     return 0
 
 
+# 08/12/2026: no Linux o monitor extra e a TV moram em outros scripts; aqui viram rotas do mesmo comando (nada duplicado)
+TELA_EXTRA = pathlib.Path.home() / "Projetos" / "parise-linux" / "scripts" / "tela-extra.sh"
+TV_LINUX = AQUI / "tv-sem-fio.py"
+
+
+def _sh(cmd, espera=120):
+    """Roda e devolve (codigo, saida); nunca trava a tela."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=espera)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def pc_linux(som=False):
+    if not TELA_EXTRA.is_file():
+        print("Falta %s (projeto parise-linux)." % TELA_EXTRA)
+        return 1
+    rc = subprocess.call(["bash", str(TELA_EXTRA), "ligar"] + (["--som"] if som else []))
+    if rc == 0:
+        print("No celular: abra o aFreeRDP e toque no perfil do PC (porta 3390). Arraste janelas para a DIREITA da tela.")
+        print("Ao terminar: python3 scripts/segunda-tela.py pc-parar")
+    return rc
+
+
+def tv_linux(acao="status"):
+    if acao not in ("ligar", "desligar", "alternar", "status"):
+        print("tv no Linux: ligar | desligar | alternar | status")
+        return 2
+    return subprocess.call([sys.executable, "-B", str(TV_LINUX), acao])
+
+
 def status():
     print("scrcpy: " + (scrcpy() or "FALTA"))
+    if LINUX:
+        print("Monitor extra pelo aFreeRDP (tela-extra.sh): " + (_sh(["bash", str(TELA_EXTRA), "estado"], 20)[1] or "?"))
+        print("TV sem fio (tv-sem-fio.py): " + (_sh([sys.executable, "-B", str(TV_LINUX), "status"], 30)[1].splitlines() or ["?"])[0])
     instalado, rodando = sunshine_instalado()
     print("Sunshine (monitor extra do PC): " + ("instalado, " + ("ligado" if rodando else "parado") if instalado else "nao instalado (segunda-tela-instalar.cmd)"))
     r = remoto()
@@ -1103,22 +1144,30 @@ def menu():
     print("== Segunda tela ==")
     print(" 1  Ver e comandar o celular no PC (na TV sem fio: tela cheia e sem faixas)")
     print(" 2  Tela EXTRA do celular numa janela do PC")
-    print(" 3  Celular como MONITOR EXTRA do PC")
+    print(" 3  Celular como MONITOR EXTRA do PC" + (" (aFreeRDP)" if LINUX else ""))
     print(" 4  Igual ao 1, versao leve (dados moveis)")
-    print(" 5  Parar o monitor extra (Sunshine)")
+    print(" 5  Parar o monitor extra" + ("" if LINUX else " (Sunshine)"))
     print(" 6  Igual ao 1, PREENCHENDO a TV (sem faixas na TV; o CELULAR fica com faixas pretas ate fechar)")
     print(" 7  Conferir a tela do celular e desfazer um tamanho forcado que tenha sobrado")
     print(" 8  Igual ao 1, mas SEM mexer na tela do celular (na TV ficam faixas dos lados)")
-    print(" 9  Ajustar a TV sem fio do Windows para 16:9 (sem barras pretas)")
-    print("10  Instalar o VIGIA da TV sem fio (ajusta sozinho toda vez que conectar)")
+    if LINUX:
+        print(" 9  TV sem fio: ligar ou desligar (Miracast do Linux)")
+        print("11  Ver o estado de tudo")
+    else:
+        print(" 9  Ajustar a TV sem fio do Windows para 16:9 (sem barras pretas)")
+        print("10  Instalar o VIGIA da TV sem fio (ajusta sozinho toda vez que conectar)")
     print(" 0  Sair")
     try:
         op = input("Escolha: ").strip()
     except EOFError:
         return 0
-    return {"1": lambda: celular(False), "2": lambda: extra(escolhe_app(), False), "3": pc, "4": lambda: celular(True),
-            "5": pc_parar, "6": lambda: celular(False, True), "7": normal,
-            "8": lambda: celular(False, False, True), "9": tv, "10": vigia_tv_instalar}.get(op, lambda: 0)()
+    opcoes = {"1": lambda: celular(False), "2": lambda: extra(escolhe_app(), False), "3": pc_linux if LINUX else pc,
+              "4": lambda: celular(True), "5": pc_parar, "6": lambda: celular(False, True), "7": normal,
+              "8": lambda: celular(False, False, True), "9": (lambda: tv_linux("alternar")) if LINUX else tv,
+              "10": vigia_tv_instalar, "11": status}
+    if LINUX:
+        opcoes.pop("10")
+    return opcoes.get(op, lambda: 0)()
 
 
 def tv():
@@ -1150,6 +1199,8 @@ def main(args):
     if cmd == "normal":
         return normal()
     if cmd == "tv":
+        if LINUX:
+            return tv_linux(args[1] if len(args) > 1 else "status")
         return tv()
     if cmd == "vigia-tv":
         acao = args[1] if len(args) > 1 else ""
@@ -1157,6 +1208,8 @@ def main(args):
     if cmd == "extra":
         return extra(app, leve)
     if cmd == "pc":
+        if LINUX and "--sunshine" not in args:
+            return pc_linux("--som" in args)
         return pc("--usb" in args)
     if cmd == "tela-claude":
         acao = args[1] if len(args) > 1 else "ligar"

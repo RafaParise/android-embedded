@@ -125,6 +125,29 @@ def app_rodando(rodar=rodar):
     return cod == 0
 
 
+def link_tv(net=Path("/sys/class/net")):
+    """O grupo Wi-Fi Direct com a TV existe (p2p-wlp4s0-N; o p2p-dev-* e so o dispositivo, nao o link)? So le o /sys."""
+    try:
+        return any(n.name.startswith(f"p2p-{WIFI}-") for n in net.iterdir())
+    except OSError:
+        return False
+
+
+def pids_do_vigia(proc=Path("/proc"), eu=None):
+    """PIDs do vigia DE VERDADE: argv[1] termina em tv-sem-fio.py e argv[2] == "vigia" (08/12/2026: o `pkill -f` por
+    texto matava qualquer processo com "tv-sem-fio.py vigia" na linha de comando, ate um terminal ou editor)."""
+    eu = os.getpid() if eu is None else eu
+    achados = []
+    for d in proc.glob("[0-9]*"):
+        try:
+            args = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if len(args) >= 3 and args[1].endswith(b"tv-sem-fio.py") and args[2] == b"vigia" and int(d.name) != eu:
+            achados.append(int(d.name))
+    return achados
+
+
 def ler_antes():
     """O estado guardado, ou None se nao existir ou estiver corrompido (queda no meio da gravacao)."""
     try:
@@ -219,7 +242,11 @@ def ligar():
 
 def desligar():
     rodar(["systemctl", "--user", "stop", "tv-sem-fio-vigia"])
-    rodar(["pkill", "-f", os.path.basename(__file__) + " vigia"])  # o vigia de reserva (sem systemd-run)
+    for pid in pids_do_vigia():                                      # o vigia de reserva (sem systemd-run)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
     _, pids = rodar(["pgrep", "-f", "gnome-network-displays$"])
     for pid in pids.split():
         if pid.isdigit():
@@ -232,31 +259,41 @@ def desligar():
     return 0
 
 
-def vigia(intervalo=1.0, max_sem_app=8, folga_partida=60):
+def vigia(intervalo=1.0, max_sem_app=8, folga_partida=60, rodar=rodar, app_vivo=None, link=link_tv, dormir=time.sleep,
+          voltas=None, intervalo_ajustado=2.0):
     """Monitor da TV apareceu: acerta tela e som (uma vez por conexao). App fechou: desfaz e sai.
-    So conta "app fechado" depois de ver o app aberto (ou passada a folga da partida: o Flatpak pode demorar)."""
-    ajustado, sem_app, viu_app, inicio = False, 0, False, time.monotonic()
-    while True:
-        _, texto = rodar(["kscreen-doctor", "-o"])
-        saidas = ler_saidas(texto)
-        nome = saida_tv(saidas)
-        if nome and not ajustado:
-            acertar_tela(saidas, nome)
-            _, sinks = rodar(["pactl", "list", "short", "sinks"])
-            s = sink_tv(sinks)
-            if s:
-                som_para(s)
-            ajustado = True
-        elif not nome:
-            ajustado = False
-        if app_rodando():
+    So conta "app fechado" depois de ver o app aberto (ou passada a folga da partida: o Flatpak pode demorar).
+
+    08/12/2026 (Rafael: "esta travando mesmo sem voce trabalhar"): o vigia rodava `kscreen-doctor -o` a CADA SEGUNDO para
+    sempre; a sonda pegou a imagem parando ~0,2 s uma vez por segundo (1,02 s de periodo) e, com o vigia pausado, 0 quedas
+    (19 com ele rodando). Agora o KWin so e consultado ate a TV ficar ajustada; depois o vigia olha so o que nao toca na
+    tela: o app vivo e o link Wi-Fi Direct no /sys. Link caiu = volta a consultar ate a TV aparecer de novo."""
+    app_vivo = app_vivo or (lambda: app_rodando(rodar))
+    ajustado, sem_app, viu_app, inicio, n = False, 0, False, time.monotonic(), 0
+    while voltas is None or n < voltas:
+        n += 1
+        if ajustado and not link():
+            ajustado = False                      # a TV caiu: ajusta de novo quando voltar
+        if not ajustado:
+            _, texto = rodar(["kscreen-doctor", "-o"])
+            saidas = ler_saidas(texto)
+            nome = saida_tv(saidas)
+            if nome:
+                acertar_tela(saidas, nome, rodar=rodar)
+                _, sinks = rodar(["pactl", "list", "short", "sinks"])
+                s = sink_tv(sinks)
+                if s:
+                    som_para(s, rodar=rodar)
+                ajustado = True
+        if app_vivo():
             sem_app, viu_app = 0, True
         elif viu_app or time.monotonic() - inicio > folga_partida:
             sem_app += 1
             if sem_app >= max_sem_app:
                 print(restaurar())
                 return 0
-        time.sleep(intervalo)
+        dormir(intervalo_ajustado if ajustado else intervalo)
+    return 0
 
 
 def status():
