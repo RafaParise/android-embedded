@@ -18,6 +18,7 @@ import mimetypes
 import os
 import re
 import sqlite3
+import shutil
 import subprocess
 import sys
 import threading
@@ -47,7 +48,8 @@ DIAS = ("segunda-feira", "terca-feira", "quarta-feira", "quinta-feira", "sexta-f
 MODELO = os.environ.get("UC_MODELO", "codigo")
 MODELO_DIA = os.environ.get("UC_MODELO_DIA", "rapido")   # 05/12: pergunta do dia a dia (medido: rapido 12 s x codigo 20 s)
 MODELO_AULAS = os.environ.get("UC_MODELO_AULAS", "aulas")  # 05/12: plano de aula, atividade, texto, e-mail (o combo feito para isso)
-RESERVAS_COMBO = ("rapido", "aulas", "codigo")            # 429/5xx de um combo: tenta os outros antes da reserva do celular
+RESERVAS_COMBO = ("rapido", "aulas", "codigo")
+RESERVAS_CELULAR = ("rapido", "codigo")                    # os combos que a reserva do celular tem (05/12: aulas = 400)            # 429/5xx de um combo: tenta os outros antes da reserva do celular
 MODELO_VISAO = os.environ.get("UC_MODELO_VISAO", "gemini/gemini-3.8-flash")
 OMNI_LOCAL = os.environ.get("UC_OMNI_LOCAL", str(HOME / "bin" / "omni-local"))
 LIMITE_PEDIDO = 40 * 1024 * 1024        # 40 MB por mensagem (base64 inclusive)
@@ -169,13 +171,18 @@ AUDIO_VIDEO_S = 600         # ate 10 min do audio do video vai ao modelo (mp3 mo
 PAGINAS_PDF_IMAGEM = 4      # PDF escaneado (sem texto): as primeiras paginas vao como imagem
 
 
-def rodar(cmd, limite=180):
+def rodar(cmd, limite=180, cwd=None):
     """Roda um programa do Termux e devolve (codigo, saida). Popen: o conftest dos testes bloqueia subprocess.run."""
     try:
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             cwd=str(cwd) if cwd else None)
+    except OSError as e:
+        return 1, str(e)
+    try:
         saida, _ = p.communicate(timeout=limite)
         return p.returncode, saida.decode("utf-8", "replace")
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        p.kill()
         return 1, str(e)
 
 
@@ -305,12 +312,269 @@ def texto_de_escritorio(caminho, ext):
     return ""
 
 
+# 05/12/2026 (avaliacao do Univo): mesmo com a regra na personalidade, o modelo inventou "EF15LP08" (codigo de Lingua
+# Portuguesa) num plano de Desenvolvimento de Sistemas e chamou de [Provavel]. As duas travas abaixo nao dependem do modelo.
+_NOME = r"[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:(?:d[aeo]s?|e)\s+)?[A-ZÀ-Ý][a-zà-ÿ]+)*"
+RE_ALUNO_NOME = re.compile(r"\b((?i:alun[oa]s?|estudantes?|filh[oa]s?))(\s+)(" + _NOME + ")")
+RE_CODIGO_HABILIDADE = re.compile(r"\b(?:EF\d{2}[A-Z]{2}\d{2}[A-Z]?|EM\d{2}[A-Z]{3}\d{3}|EI\d{2}[A-Z]{2}\d{2})\b")
+
+
+def mascarar_alunos(texto):
+    """'aluno Fulano de Tal' -> 'aluno [ALUNO]' ANTES de ir a IA externa (regra do Rafael: nome de aluno nunca sai do
+    aparelho). O historico local guarda o original; so a copia que vai ao modelo e mascarada."""
+    return RE_ALUNO_NOME.sub(lambda m: m.group(1) + m.group(2) + "[ALUNO]", texto or "")
+
+
+def proteger_codigos(resposta, contexto):
+    """Codigo de habilidade (BNCC/Curriculo) na resposta que o Rafael nao escreveu vira [CONFERIR: codigo da habilidade]."""
+    dados = set(RE_CODIGO_HABILIDADE.findall(contexto or ""))
+    r = RE_CODIGO_HABILIDADE.sub(lambda m: m.group(0) if m.group(0) in dados else "[CONFERIR: código da habilidade]",
+                                 resposta or "")
+    # o modelo as vezes ja embrulha o codigo inventado num [CONFERIR: "..."]: tira o colchete repetido
+    return re.sub(r"\[CONFERIR:\s*[“\"']?\[CONFERIR: código da habilidade\]", "[CONFERIR: código da habilidade]", r)
+
+
+RE_LINHA_HABILIDADE = re.compile(r"(?i)habilidade|bncc|curr[ií]culo|compet[eê]ncia espec[ií]fica")
+RE_TEM_FONTE = re.compile(r"(?i)fonte|https?://")
+
+
+def rebaixar_habilidade_sem_fonte(resposta):
+    """06/12/2026 (reavaliacao do Univo): '[Certo] Habilidade (Curriculo Paulista/BNCC...): "Desenvolver..."' sem fonte = texto
+    oficial redigido pelo modelo. Na linha que fala de habilidade/BNCC/curriculo, [Certo] sem fonte vira [CONFERIR]."""
+    linhas = (resposta or "").split("\n")
+    for i, l in enumerate(linhas):
+        if "[Certo]" in l and RE_LINHA_HABILIDADE.search(l) and not RE_TEM_FONTE.search(l):
+            linhas[i] = l.replace("[Certo]", "[CONFERIR: texto oficial da habilidade]")
+    return "\n".join(linhas)
+
+
+RE_PERGUNTA_PRECO = re.compile(r"(?i)\b(quanto (custa|sai|t[aá])|pre[cç]o|valor|R\$|or[cç]amento)")
+RE_GRAU_FORTE = re.compile(r"\[(Certo|Prov[aá]vel)\]")
+AVISO_SEM_PESQUISA = ("\n\n[Palpite] Este chat não consulta lojas nem a internet: o valor acima é estimativa. "
+                      "Confira no site da loja antes de comprar ou repassar.")
+
+
+def rebaixar_sem_pesquisa(resposta, pergunta):
+    """05/12/2026: perguntado o preco, o modelo escreveu "[Provavel] - Fonte: consulta em lojas em 05/12" sem ter
+    pesquisado (o chat nao navega). Pergunta de preco: [Certo]/[Provavel] viram [Palpite] e o aviso vai no fim."""
+    if not RE_PERGUNTA_PRECO.search(pergunta or "") or not re.search(r"R\$\s*\d", resposta or ""):
+        return resposta
+    sem_fonte = re.sub(r"\s*[–-]?\s*Fonte:[^\n]*", "", RE_GRAU_FORTE.sub("[Palpite]", resposta))  # "fonte" que ele nao consultou
+    return sem_fonte + AVISO_SEM_PESQUISA
+
+
+# 05/12/2026 (fase 2 do app): "imagem: ..." / "desenhe ..." gera a imagem no Pollinations (gratuito, sem conta nem chave).
+# O pedido sai do celular para esse servico (como o texto vai aos provedores de IA): nome de aluno ja vai mascarado.
+RE_PEDIDO_IMAGEM = re.compile(r"(?i)^\s*(?:imagem\s*:|desenh[ea]\b|(?:gere|gera|crie|cria|fa[cç]a|faz)\s+(?:uma\s+|a\s+)?(?:imagem|figura|ilustra[cç][aã]o|desenho)\b(?:\s+(?:de|do|da|com|sobre))?)\s*(.*)$", re.S)
+POLLINATIONS = os.environ.get("UC_IMAGEM_URL", "https://image.pollinations.ai/prompt/")
+
+
+def pedido_de_imagem(texto):
+    """-> a descricao da imagem pedida, ou None se nao for pedido de imagem."""
+    m = RE_PEDIDO_IMAGEM.match(texto or "")
+    if not m:
+        return None
+    desc = m.group(1).strip(" :.-")
+    return desc or None
+
+
+# 05/12/2026 (fase 2 do app): fotos anexadas + "faca um video" = MP4 1280x720 montado NO CELULAR (ffmpeg do Termux):
+# nada sai do aparelho. "N segundos" no pedido muda o tempo de cada foto (1 a 15; padrao 3).
+RE_PEDIDO_VIDEO = re.compile(r"(?i)\b(?:fa[cç]a|faz|crie|cria|gere|gera|monte|monta|transforme|transforma)\b.{0,30}\b(?:v[ií]deo|slideshow|clipe)\b")
+MAX_FOTOS_VIDEO = 40
+
+
+def pedido_de_video(texto):
+    """-> segundos por foto se o texto pede um video, senao None."""
+    if not RE_PEDIDO_VIDEO.search(texto or ""):
+        return None
+    m = re.search(r"(\d{1,2})\s*(?:s\b|seg|segundos?)", texto, re.I)
+    return max(1, min(15, int(m.group(1)))) if m else 3
+
+
+def comando_video(fotos, saida, segundos):
+    """O comando do ffmpeg: cada foto 'segundos' na tela, encaixada em 1280x720 com fundo preto e transicao suave."""
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    for f in fotos:
+        cmd += ["-loop", "1", "-t", str(segundos), "-i", str(f)]
+    fade = min(0.5, segundos / 4)
+    filtros = [f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,"
+               f"setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d={fade},fade=t=out:st={segundos - fade}:d={fade}[v{i}]"
+               for i in range(len(fotos))]
+    filtros.append("".join(f"[v{i}]" for i in range(len(fotos))) + f"concat=n={len(fotos)}:v=1:a=0[saida]")
+    return cmd + ["-filter_complex", ";".join(filtros), "-map", "[saida]", "-c:v", "libx264", "-preset", "veryfast",
+                  "-crf", "26", "-movflags", "+faststart", str(saida)]
+
+
+def responder_com_video(c, cid, mid, meta, fotos, segundos):
+    agora = time.time()
+    fotos = fotos[:MAX_FOTOS_VIDEO]
+    d = _tmp()
+    saida = d / "video.mp4"
+    cod, log = rodar(comando_video(fotos, saida, segundos), limite=600)
+    dados = saida.read_bytes() if cod == 0 and saida.is_file() and saida.stat().st_size > 1000 else None
+    _limpar(d)
+    if dados:
+        texto = (f"Vídeo pronto: {len(fotos)} foto(s), {segundos} s cada ({len(fotos) * segundos} s), 1280x720. Feito no "
+                 f"próprio celular (ffmpeg): nada saiu do aparelho. Toque em SALVAR para pôr na Galeria (pasta Univo).")
+        anexos_resp = [{"nome": "video.mp4", "tipo": "video/mp4", "tamanho": len(dados)}]
+    else:
+        texto = f"Não consegui montar o vídeo (ffmpeg: {log.strip()[-160:] or 'sem saída'})."
+        anexos_resp = []
+    rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro, anexos) VALUES (?,?,?,?,?,?)",
+                    (cid, "univo", texto, agora, "celular" if dados else "fora", json.dumps(anexos_resp))).lastrowid
+    if dados:
+        pasta = DADOS / "arquivos" / str(cid)
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / f"{rid}-video.mp4").write_bytes(dados)
+    c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (agora, cid))
+    c.commit()
+    return {"conversa": cid, "mensagem": mid, "anexos": meta,
+            "resposta": {"id": rid, "texto": texto, "cerebro": "celular" if dados else "fora", "anexos": anexos_resp}}
+
+
+# 05/12/2026 (fase 2: modo agente): "faz: liga a lanterna" roda o `cel faz`, que so conhece uma TABELA FIXA de acoes
+# (lanterna, VPN, Wi-Fi, modo jogo, otimizar...). O texto vai como UM argumento (sem shell) e nunca vira comando; sem o
+# prefixo "faz:" o chat so conversa (pergunta solta nao liga nem desliga nada).
+RE_PEDIDO_ACAO = re.compile(r"(?i)^\s*(?:faz|fa[cç]a|executa|celular)\s*:\s*(.+)$", re.S)
+CEL = os.environ.get("UC_CEL", str(HOME / "bin" / "cel"))
+
+
+def pedido_de_acao(texto):
+    m = RE_PEDIDO_ACAO.match(texto or "")
+    return m.group(1).strip() if m else None
+
+
+# ---------- P12 (07/12/2026): o chat e o univo-core do Termux juntos ----------
+# Pedido do Rafael: "pedir para gerar um documento no Termux e ele ser gerado e baixado pelo chat ... o Univo Chat so usa o
+# univo do Termux se o comando ou assunto couber a ele". Prefixo explicito (termux:, terminal:, univo-core:) ou assunto de
+# ARQUIVO/terminal (gerar PDF, planilha, script, zip..., meus projetos, bancada, telemetria). O univo-core trabalha numa pasta
+# da conversa (~/univo-chat/trabalho/ID), com a politica dele (sem ninguem para dizer "sim", o arriscado e recusado); o que
+# ele criar ou mudar ali volta como anexo baixavel. O caminho contrario e o `univo-chat entregar ARQUIVO [texto]`.
+IA = os.environ.get("UC_IA", str(HOME / "bin" / "ia"))
+UNIVO = os.environ.get("UC_UNIVO", str(HOME / "projetos" / "univo-core" / "bin" / "univo"))
+RE_PEDIDO_TERMINAL = re.compile(r"(?i)^\s*(?:termux|terminal|univo[- ]?core)\s*:\s*(.+)$", re.S)
+RE_ASSUNTO_TERMINAL = re.compile(
+    r"(?i)\b(ger[ae]r?|cri[ae]r?|fa[cç]a|fazer|monte|montar|converta|converter|compacte|exporte|salve|escreva)\b.{0,80}?"
+    r"\b(pdf|docx?|odt|xlsx|ods|planilha|pptx|slides?|zip|script|arquivo|csv|html|apk|epub)\b"
+    r"|\b(no|pelo|pro|para o) termux\b|\bmeus projetos\b|\bbancada\b|\btelemetrias?\b", re.S)
+MAX_ENTREGA = 50 * 1024 * 1024
+
+
+def pedido_de_terminal(texto):
+    t = (texto or "").strip()
+    m = RE_PEDIDO_TERMINAL.match(t)
+    if m:
+        return m.group(1).strip()
+    if RE_PEDIDO_ACAO.match(t) or t.endswith("?") and not RE_ASSUNTO_TERMINAL.search(t.split("?")[0]):
+        return None
+    return t if RE_ASSUNTO_TERMINAL.search(t) and not t.endswith("?") else None
+
+
+def _guardar_anexos(c, cid, rid, arquivos):
+    """Copia arquivos para a pasta de anexos da conversa como respostas do Univo; devolve o meta para o app."""
+    pasta = DADOS / "arquivos" / str(cid)
+    pasta.mkdir(parents=True, exist_ok=True)
+    meta = []
+    for f in arquivos[:10]:
+        if not f.is_file() or f.stat().st_size > MAX_ENTREGA:
+            continue
+        nome = nome_seguro(f.name)
+        shutil.copy2(f, pasta / f"{rid}-{nome}")
+        meta.append({"nome": nome, "tipo": mimetypes.guess_type(nome)[0] or "application/octet-stream", "tamanho": f.stat().st_size})
+    c.execute("UPDATE mensagens SET anexos=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), rid))
+    return meta
+
+
+def responder_com_terminal(c, cid, mid, meta, pedido, anexos):
+    agora = time.time()
+    pasta = DADOS / "trabalho" / str(cid)
+    pasta.mkdir(parents=True, exist_ok=True)
+    for f, nome, _ in anexos:
+        shutil.copy2(f, pasta / nome)
+    antes = {p: p.stat().st_mtime for p in pasta.rglob("*") if p.is_file()}
+    instr = (f"[Pedido do Rafael pelo Univo Chat (o app). Trabalhe na pasta {pasta}: salve AQUI todo arquivo que ele pedir "
+             f"(documento, planilha, script...), que eu entrego no chat para ele baixar. Os anexos dele ja estao nela. "
+             f"Responda curto, dizendo o que fez e o nome dos arquivos.]\n\n{pedido}")
+    rodar(["bash", IA, "cerebro"], limite=120)          # PC pela Tailscale ou a reserva em 127.0.0.1:20128 (o univo-core usa)
+    cod, saida = rodar(["bash", UNIVO, "-p", instr], limite=900, cwd=pasta)
+    linhas = [l for l in saida.splitlines() if not l.startswith("  > ")]   # o rastro das ferramentas fica so no Termux
+    texto = "\n".join(linhas).strip()[-6000:] or "(o univo-core terminou sem texto)"
+    if cod != 0:
+        texto = f"O univo-core do Termux nao terminou bem (codigo {cod}).\n\n{texto}"
+    novos = sorted(p for p in pasta.rglob("*") if p.is_file() and antes.get(p) != p.stat().st_mtime)
+    rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro) VALUES (?,?,?,?,?)",
+                    (cid, "univo", texto, agora, "univo-core")).lastrowid
+    resp_meta = _guardar_anexos(c, cid, rid, novos)
+    c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (time.time(), cid))
+    c.commit()
+    return {"conversa": cid, "mensagem": mid, "anexos": meta,
+            "resposta": {"id": rid, "texto": texto, "cerebro": "univo-core", "anexos": resp_meta}}
+
+
+def entregar_do_termux(arquivo, texto=""):
+    """`univo-chat entregar`: poe ARQUIVO numa conversa "Do Termux" do chat, para baixar/abrir pelo app. Devolve (conversa, mensagem)."""
+    arq = Path(arquivo).expanduser().resolve()
+    if not arq.is_file():
+        raise FileNotFoundError(str(arq))
+    if arq.stat().st_size > MAX_ENTREGA:
+        raise ValueError("arquivo maior que 50 MB")
+    c = banco()
+    try:
+        agora = time.time()
+        r = c.execute("SELECT id FROM conversas WHERE titulo=? ORDER BY id DESC LIMIT 1", ("Do Termux",)).fetchone()
+        cid = r["id"] if r else c.execute("INSERT INTO conversas (titulo, criada, atualizada) VALUES (?,?,?)",
+                                          ("Do Termux", agora, agora)).lastrowid
+        rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro) VALUES (?,?,?,?,?)",
+                        (cid, "univo", texto or f"Arquivo do Termux: {arq.name}", agora, "univo-core")).lastrowid
+        _guardar_anexos(c, cid, rid, [arq])
+        c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (agora, cid))
+        c.commit()
+        return cid, rid
+    finally:
+        c.close()
+
+
+def responder_com_acao(c, cid, mid, meta, frase):
+    agora = time.time()
+    cod, saida = rodar(["bash", CEL, "faz", frase], limite=180)
+    saida = saida.strip()[-1500:] or "(sem saída)"
+    if cod == 4:
+        texto = (f"Não conheço essa ação ainda. O que eu sei fazer no celular (escreva \"faz:\" antes):\n\n"
+                 + rodar(["bash", CEL, "faz", "--lista"], limite=30)[1].strip())
+    else:
+        texto = ("Feito." if cod == 0 else f"Não deu certo (código {cod}).") + "\n\n```\n" + saida + "\n```"
+    rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro) VALUES (?,?,?,?,?)",
+                    (cid, "univo", texto, agora, "celular")).lastrowid
+    c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (agora, cid))
+    c.commit()
+    return {"conversa": cid, "mensagem": mid, "anexos": meta,
+            "resposta": {"id": rid, "texto": texto, "cerebro": "celular", "anexos": []}}
+
+
+def baixar_imagem(descricao, limite=150):
+    """Bytes JPEG da imagem gerada (levanta excecao se o servico falhar ou nao devolver imagem)."""
+    url = POLLINATIONS + urllib.parse.quote(descricao[:500]) + "?width=1024&height=768&nologo=true&enhance=true"  # enhance: o servico reescreve (e traduz) o pedido; medido 05/12: segue bem melhor
+    req = urllib.request.Request(url, headers={"User-Agent": "univo-chat/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=limite) as r:
+            tipo = r.headers.get("Content-Type") or ""
+            dados = r.read(12 * 1024 * 1024)
+    except urllib.error.HTTPError as e:
+        if e.code in (402, 429):  # medido 05/12: gratis = 1 imagem a cada 45 s por IP (o PC e o celular dividem o IP)
+            raise ValueError("limite gratuito do Pollinations: 1 imagem a cada 45 s; espere um minuto e peca de novo") from e
+        raise
+    if not tipo.startswith("image/") or len(dados) < 1000:
+        raise ValueError(f"o servico nao devolveu imagem ({tipo or 'sem tipo'})")
+    return dados
+
+
 def montar_mensagens(historico, texto, anexos, sistema):
     """historico: [(papel, texto)]; anexos: [(caminho, nome, mime)] -> (mensagens, precisa_visao)."""
     msgs = [{"role": "system", "content": sistema}]
     for papel, t in historico[-HISTORICO:]:
-        msgs.append({"role": "assistant" if papel == "univo" else "user", "content": t})
-    partes, visao = [{"type": "text", "text": texto or "(sem texto: veja os anexos)"}], False
+        msgs.append({"role": "assistant" if papel == "univo" else "user", "content": t if papel == "univo" else mascarar_alunos(t)})
+    partes, visao = [{"type": "text", "text": mascarar_alunos(texto) or "(sem texto: veja os anexos)"}], False
     for caminho, nome, mime in anexos:
         p, v = partes_do_anexo(caminho, nome, mime)
         partes += p
@@ -362,7 +626,16 @@ def chamar(base, chave, modelo, msgs, limite=180):
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {chave}"})
     with urllib.request.urlopen(req, timeout=limite) as r:
         d = json.load(r)
-    return d["choices"][0]["message"]["content"] or ""
+    texto = d["choices"][0]["message"]["content"] or ""
+    if not texto.strip():
+        raise _sem_resposta(base, "resposta vazia")
+    return texto
+
+
+def _sem_resposta(base, motivo, codigo=502):
+    """05/12/2026: o OmniRoute as vezes abre o fluxo (200) e manda o 429 DENTRO dele, ou devolve texto vazio; o chat
+    gravava uma resposta em branco. Agora isso vira erro HTTP e o pensar() tenta o proximo combo ou a reserva."""
+    return urllib.error.HTTPError(f"http://{base}/v1/chat/completions", codigo, motivo, {}, None)
 
 
 def chamar_fluxo(base, chave, modelo, msgs, emitir, limite=180):
@@ -377,6 +650,8 @@ def chamar_fluxo(base, chave, modelo, msgs, emitir, limite=180):
         if "text/event-stream" not in (r.headers.get("Content-Type") or ""):   # provedor que ignora o stream: resposta inteira
             d = json.load(r)
             texto = d["choices"][0]["message"]["content"] or ""
+            if not texto.strip():
+                raise _sem_resposta(base, "resposta vazia")
             emitir(texto)
             return texto
         for bruta in r:
@@ -387,12 +662,19 @@ def chamar_fluxo(base, chave, modelo, msgs, emitir, limite=180):
             if dado == "[DONE]":
                 break
             try:
-                pedaco = (json.loads(dado).get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+                obj = json.loads(dado)
+                erro = obj.get("error") if isinstance(obj, dict) else None
+                if erro and not partes:   # o 429 chegou dentro do fluxo
+                    texto_erro = json.dumps(erro, ensure_ascii=False)
+                    raise _sem_resposta(base, texto_erro[:200], 429 if "rate" in texto_erro.lower() or "429" in texto_erro else 502)
+                pedaco = (obj.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
             except (ValueError, AttributeError, IndexError):
                 continue
             if pedaco:
                 partes.append(pedaco)
                 emitir(pedaco)
+    if not "".join(partes).strip():
+        raise _sem_resposta(base, "fluxo sem texto")
     return "".join(partes)
 
 
@@ -449,8 +731,18 @@ def pensar(msgs, visao, emitir=None, modelo=None):
     if PRONTO.exists() and CHAVE_LOCAL.exists():
         try:
             if ligar_reserva():
-                return chamar(LOCAL, CHAVE_LOCAL.read_text().strip(), modelo, msgs, limite=240), "celular"
-            erros.append("celular: a reserva nao ligou")
+                # 05/12/2026: a reserva do celular so tem rapido e codigo ("aulas" da 400 la): combo que nao existe ou
+                # esta no limite passa para o proximo
+                chave_local = CHAVE_LOCAL.read_text().strip()
+                for tentativa in dict.fromkeys((modelo,) + RESERVAS_CELULAR):
+                    try:
+                        return chamar(LOCAL, chave_local, tentativa, msgs, limite=240), "celular"
+                    except urllib.error.HTTPError as e:
+                        erros.append(f"celular/{tentativa}: HTTP {e.code}")
+                        if e.code not in (400, 404, 429) and e.code < 500:
+                            break
+            else:
+                erros.append("celular: a reserva nao ligou")
         except Exception as e:
             erros.append(f"celular: {type(e).__name__}")
     if erros and all(("HTTP 429" in e or "HTTP 5" in e) for e in erros):   # 05/12: o PC respondeu; os provedores e que recusaram
@@ -580,6 +872,28 @@ class Pedido(BaseHTTPRequestHandler):
             c.close()
 
 
+def responder_com_imagem(c, cid, mid, meta, descricao):
+    agora = time.time()
+    try:
+        dados = baixar_imagem(descricao)
+        texto, anexos_resp = (f"Imagem: {descricao}\n\n[Gerada no Pollinations, gratuito: o pedido saiu do celular para esse "
+                              f"servico. Para outra versao, peca de novo com mais detalhes.]"), [{"nome": "imagem.jpg", "tipo": "image/jpeg",
+                                                                                                  "tamanho": len(dados)}]
+    except Exception as e:
+        dados, anexos_resp = None, []
+        texto = f"Nao consegui gerar a imagem agora ({type(e).__name__}: {str(e)[:120]}). Tente de novo em alguns minutos."
+    rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro, anexos) VALUES (?,?,?,?,?,?)",
+                    (cid, "univo", texto, agora, "imagem" if dados else "fora", json.dumps(anexos_resp))).lastrowid
+    if dados:
+        pasta = DADOS / "arquivos" / str(cid)
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / f"{rid}-imagem.jpg").write_bytes(dados)
+    c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (agora, cid))
+    c.commit()
+    return {"conversa": cid, "mensagem": mid, "anexos": meta,
+            "resposta": {"id": rid, "texto": texto, "cerebro": "imagem" if dados else "fora", "anexos": anexos_resp}}
+
+
 def enviar(c, d, emitir=None):
     texto = (d.get("texto") or "").strip()
     agora = time.time()
@@ -605,9 +919,25 @@ def enviar(c, d, emitir=None):
         meta.append({"nome": nome, "tipo": mime, "tamanho": len(bruto)})
     c.execute("UPDATE mensagens SET anexos=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), mid))
     c.commit()
+    acao = None if anexos else pedido_de_acao(texto)
+    if acao:
+        return responder_com_acao(c, cid, mid, meta, acao)
+    terminal = pedido_de_terminal(texto)
+    if terminal:
+        return responder_com_terminal(c, cid, mid, meta, terminal, anexos)
+    fotos = [f for f, _, mime in anexos if (mime or "").startswith("image/")]
+    seg = pedido_de_video(texto) if fotos else None
+    if seg:
+        return responder_com_video(c, cid, mid, meta, fotos, seg)
+    desc = None if anexos else pedido_de_imagem(texto)
+    if desc:
+        return responder_com_imagem(c, cid, mid, meta, mascarar_alunos(desc))
     msgs, visao = montar_mensagens(historico, texto, anexos, personalidade())
     modelo = modelo_para(texto, anexos, visao, historico)
     resp, cerebro = pensar(msgs, visao, emitir, modelo)
+    resp = proteger_codigos(resp, texto + "\n" + "\n".join(t for papel, t in historico if papel != "univo"))
+    resp = rebaixar_sem_pesquisa(resp, texto)
+    resp = rebaixar_habilidade_sem_fonte(resp)
     rid = c.execute("INSERT INTO mensagens (conversa, papel, texto, quando, cerebro) VALUES (?,?,?,?,?)",
                     (cid, "univo", resp, time.time(), cerebro)).lastrowid
     c.execute("UPDATE conversas SET atualizada=? WHERE id=?", (time.time(), cid))
@@ -616,6 +946,10 @@ def enviar(c, d, emitir=None):
 
 
 def main():
+    if sys.argv[1:2] == ["entregar"] and len(sys.argv) >= 3:
+        cid, rid = entregar_do_termux(sys.argv[2], " ".join(sys.argv[3:]))
+        print(f"no chat: conversa 'Do Termux' (abra o app Univo para baixar)")
+        return
     banco().close()
     if "--teste" in sys.argv:
         print(f"ok: banco em {DADOS}; personalidade {len(personalidade())} caracteres")

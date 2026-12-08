@@ -27,12 +27,40 @@ sobe_sshd() { [ -e "$HOME/.cache/cel-ssh-desligado" ] || pgrep -x sshd >/dev/nul
   [ -f "$HOME/univo-sync/ligar_pc.py" ] && command -v ligar-pc >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(ligar-pc servir-ligar 2>&1)"
   # vigia da TV (12/11/2026): captura de tela ativa = celular na proporcao da TV; parou = volta
   command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(cel tv vigia ligar 2>&1 | head -n 1)"
+  # cofre de senhas (07/12/2026): Vaultwarden + Tailscale propria do cofre; so sobe se estiver instalado
+  [ -x "$HOME/cofre/bin/vaultwarden" ] && command -v cofre >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: cofre: $(timeout 60 cofre ligar 2>&1 | tr '\n' ' ')"
   # servidor do celular (29/11/2026): se o Rafael o deixou ligado (botao Servidor ou `cel servidor ligar`), volta sozinho
   [ -f "$HOME/.cache/cel-servidor-manter" ] && command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: $(cel servidor ligar 2>&1 | tail -n 1)"
   # vigia do motor a12m (20/11/2026): episodios de pressao; roda como shell pelo adb do proprio celular (cel sh).
   # Morre quando o adbd reinicia (cabo): a volta de hora em hora abaixo o religa; a trava do a12m impede 2 copias.
   command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: motor a12m: $(timeout 60 cel sh "$A12M_LIGAR" 2>&1 | head -n 1)"
+  # coletor do Painel Univo (05/12/2026): widget do app Botoes; dorme sozinho com a tela apagada
+  command -v cel >/dev/null 2>&1 && echo "$(date '+%Y-%m-%d %H:%M:%S') boot: painel: $(timeout 60 cel painel ligar 2>&1 | head -n 1)"
 } >> "$LOG" 2>&1
+# memoria interna quase cheia (06/12/2026): em 03 e 04/12 o Open Camera gravou 18 GB em DCIM/OpenCamera e o celular ficou com
+# 0 bytes (apps caindo, instalacao recusada). No boot e de hora em hora: abaixo de 3 GB livres, aviso fixo dizendo a causa provavel.
+espaco() {
+  local livre vids msg
+  livre=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')
+  case "$livre" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$livre" -ge "${ESPACO_MIN_GB:-3}" ]; then
+    command -v termux-notification-remove >/dev/null 2>&1 && termux-notification-remove a12-espaco >/dev/null 2>&1
+    return 0
+  fi
+  vids=$(ls "${ESPACO_DCIM:-/storage/emulated/0/DCIM/OpenCamera}"/VID_*.mp4 2>/dev/null | wc -l)
+  msg="Memoria interna com ${livre} GB livres."
+  [ "$vids" -gt 0 ] && msg="$msg Ha $vids video(s) do Open Camera na memoria interna (DCIM/OpenCamera): a pasta dele deveria ser Cartao SD > Dashcam."
+  command -v termux-notification >/dev/null 2>&1 && termux-notification --id a12-espaco --title "Celular quase cheio" --content "$msg" >/dev/null 2>&1
+  # telemetria (06/12): evento para as IAs (so numeros)
+  local sp=${UNIVO_TEL_SPOOL:-/sdcard/Android/media/com.termux/univo-tel/spool}
+  [ "$sp" = off ] || { mkdir -p "$sp" && printf '{"ts":%s,"tipo":"evento","dispositivo":"a12","nome":"espaco_baixo","detalhe":{"livre_gb":%s,"videos_interna":%s}}\n' \
+    "$(date +%s)" "$livre" "$vids" >> "$sp/$(date +%Y%m%d).jsonl"; } 2>/dev/null
+  echo "$(date '+%Y-%m-%d %H:%M:%S') espaco: $msg"
+}
+espaco >> "$LOG" 2>&1
+# bateria (06/12/2026): o Univo liga a economia da Samsung abaixo de 20% fora da tomada e desliga ao carregar (cel bateria).
+# A cada 10 min; o sleep congela com a CPU parada, entao nao acorda o celular so para isso.
+( while :; do command -v cel >/dev/null 2>&1 && r=$(timeout 90 cel bateria auto 2>&1) && [ -n "$r" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') bateria: $r"; sleep 600; done ) >> "$LOG" 2>&1 &
 # memoria do Univo: se alimenta sozinha (aparelho, apps, rotina, projetos do cartao e, com o PC no ar, o que o Claude fez)
 alimenta() { command -v memoria >/dev/null 2>&1 && nice -n 15 timeout 600 memoria atualizar --auto >/dev/null 2>&1; }
 ( sleep 300; alimenta ) &
@@ -50,4 +78,6 @@ while :; do
   command -v cel >/dev/null 2>&1 && cel tv vigia ligar >/dev/null 2>&1
   [ -f "$HOME/.cache/cel-servidor-manter" ] && command -v cel >/dev/null 2>&1 && cel servidor ligar >/dev/null 2>&1
   command -v cel >/dev/null 2>&1 && timeout 60 cel sh "$A12M_LIGAR" >/dev/null 2>&1
+  command -v cel >/dev/null 2>&1 && timeout 60 cel painel ligar >/dev/null 2>&1
+  espaco >> "$LOG" 2>&1
 done

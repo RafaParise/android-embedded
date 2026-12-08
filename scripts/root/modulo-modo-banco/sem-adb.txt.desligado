@@ -1,0 +1,6 @@
+# Apps que se ENCERRAM (antifraude) com a depuracao ADB ligada (07/12/2026): o modo banco desliga o ADB enquanto estao
+# na frente e devolve ao sair. Provado no Next; Vivo, Neoenergia e Sabesp por precaucao (antifraude parecido).
+br.com.bradesco.next
+br.com.vivo
+com.elektro.elektrofacil
+br.com.sabesp.android.sabespmobile

@@ -51,6 +51,13 @@ class FalsoOmni(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if corpo.get("stream") and getattr(FalsoOmni, "erro_no_fluxo", False):  # 05/12: 429 DENTRO do fluxo (status 200)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"error": {"message": "rate limit: cooling down", "code": 429}}\n\n')
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         if corpo.get("stream") and FalsoOmni.fluxo:   # 05/12: o OmniRoute de verdade manda SSE em pedacos
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -74,6 +81,8 @@ def uc(tmp_path, monkeypatch):
     FalsoOmni.pedidos = []
     FalsoOmni.fluxo = True
     FalsoOmni.recusa = set()
+    FalsoOmni.erro_no_fluxo = False
+    FalsoOmni.resposta = "Oi, Rafael!"
     (tmp_path / ".qwen").mkdir()
     (tmp_path / ".qwen" / ".env").write_text("OMNIROUTE_API_KEY=chave-de-teste\n")
     (tmp_path / ".qwen" / "QWEN.md").write_text(QWEN, encoding="utf-8")
@@ -391,3 +400,237 @@ def test_todos_os_combos_no_limite_diz_que_e_o_provedor_e_nao_o_pc(uc):
     FalsoOmni.recusa = {"rapido", "aulas", "codigo"}
     _, r = pedir("POST", "/api/enviar", {"texto": "qual a capital da Australia?"})
     assert r["resposta"]["cerebro"] == "fora" and "limite" in r["resposta"]["texto"] and "Tailscale" not in r["resposta"]["texto"]
+
+
+def test_nome_de_aluno_nao_sai_para_a_ia_externa_e_fica_no_historico_local(uc):
+    m, pedir, _ = uc
+    st, r = pedir("POST", "/api/enviar", {"texto": "E-mail para a mãe do aluno Fulano de Tal da Silva: faltou 5 aulas."})
+    assert st == 200
+    enviado = json.dumps(FalsoOmni.pedidos[-1]["corpo"]["messages"], ensure_ascii=False)
+    assert "Fulano" not in enviado and "Silva" not in enviado and "aluno [ALUNO]" in enviado
+    st, conv = pedir("GET", f"/api/conversa?id={r['conversa']}")
+    assert "Fulano de Tal da Silva" in json.dumps(conv, ensure_ascii=False)  # o original fica so no aparelho
+
+
+def test_codigo_de_habilidade_inventado_vira_conferir(uc, monkeypatch):
+    m, pedir, _ = uc
+    monkeypatch.setattr(FalsoOmni, "resposta", "Habilidade EF15LP08 e a sua EF69LP01.")
+    st, r = pedir("POST", "/api/enviar", {"texto": "Plano com a habilidade EF69LP01."})
+    assert st == 200
+    t = r["resposta"]["texto"]
+    assert "EF15LP08" not in t and "[CONFERIR: código da habilidade]" in t and "EF69LP01" in t
+
+
+def test_mascara_nao_pega_frase_sem_nome():
+    import importlib.util as iu
+    spec = iu.spec_from_file_location("univo_servidor_m", SCRIPT)
+    m = iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.mascarar_alunos("Os alunos do 1º ano e a aluna faltou.") == "Os alunos do 1º ano e a aluna faltou."
+    assert m.mascarar_alunos("A aluna Maria Souza e o aluno João.") == "A aluna [ALUNO] e o aluno [ALUNO]."
+
+
+def test_reserva_do_celular_pula_combo_que_ela_nao_tem(uc, monkeypatch):
+    """05/12/2026: a reserva do celular so tem rapido e codigo; 'aulas' dava 400 e o Univo desistia."""
+    import urllib.error
+    m, _, tmp = uc
+    pronto, chave = tmp / "pronto", tmp / "cliente-local.key"
+    pronto.write_text("1")
+    chave.write_text("chave-local")
+    monkeypatch.setattr(m, "PRONTO", pronto)
+    monkeypatch.setattr(m, "CHAVE_LOCAL", chave)
+    monkeypatch.setattr(m, "chave_pc", lambda: "")
+    monkeypatch.setattr(m, "ligar_reserva", lambda: True)
+    vistos = []
+
+    def falso(base, k, modelo, msgs, limite=180):
+        vistos.append(modelo)
+        if modelo == "aulas":
+            raise urllib.error.HTTPError("http://x", 400, "combo inexistente", {}, None)
+        return "ok " + modelo
+    monkeypatch.setattr(m, "chamar", falso)
+    assert m.pensar([{"role": "user", "content": "oi"}], False, None, "aulas") == ("ok rapido", "celular")
+    assert vistos == ["aulas", "rapido"]
+
+
+def test_preco_sem_pesquisa_nunca_sai_como_certo_ou_provavel():
+    import importlib.util as iu
+    spec = iu.spec_from_file_location("univo_servidor_p", SCRIPT)
+    m = iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    r = m.rebaixar_sem_pesquisa("Entre R$ 950 e R$ 1.350.\n\n[Provável] – Fonte: consulta em lojas em 05/12/2026.",
+                                "Quanto custa um Raspberry Pi 5?")
+    assert "[Provável]" not in r and "Fonte:" not in r and "[Palpite]" in r and "não consulta lojas" in r
+    assert m.rebaixar_sem_pesquisa("[Certo] A LDB é de 1996.", "Qual o ano da LDB?") == "[Certo] A LDB é de 1996."
+    assert m.proteger_codigos("[CONFERIR: “EF15LP08 – Aplicar”]", "").startswith("[CONFERIR: código da habilidade] –")
+
+
+def test_erro_dentro_do_fluxo_ou_resposta_vazia_nao_vira_resposta_em_branco(uc):
+    """05/12/2026: o OmniRoute abriu o fluxo (200) e mandou o 429 dentro; o app gravou 'Univo (PC)' vazio."""
+    m, pedir, _ = uc
+    FalsoOmni.erro_no_fluxo = True
+    st, r = pedir("POST", "/api/enviar-fluxo", {"texto": "oi"})
+    assert st == 200
+    fim = [json.loads(l)["fim"] for l in r.decode().splitlines() if '"fim"' in l][0] if isinstance(r, bytes) else r["fim"]
+    texto = fim["resposta"]["texto"]
+    assert texto.strip() and "limite" in texto and fim["resposta"]["cerebro"] == "fora"
+    FalsoOmni.erro_no_fluxo = False
+    FalsoOmni.resposta = ""
+    st, r = pedir("POST", "/api/enviar", {"texto": "oi"})
+    assert r["resposta"]["texto"].strip() and r["resposta"]["cerebro"] == "fora"
+
+
+def test_pedido_de_imagem_gera_e_guarda_a_imagem_na_resposta(uc, monkeypatch):
+    m, pedir, _ = uc
+    pedidos = []
+
+    def falsa(desc, limite=150):
+        pedidos.append(desc)
+        return b"\xff\xd8\xff" + b"0" * 2000
+    monkeypatch.setattr(m, "baixar_imagem", falsa)
+    antes = len(FalsoOmni.pedidos)
+    st, r = pedir("POST", "/api/enviar", {"texto": "desenhe o aluno Fulano de Tal programando"})
+    assert st == 200 and r["resposta"]["cerebro"] == "imagem" and r["resposta"]["anexos"][0]["nome"] == "imagem.jpg"
+    assert pedidos == ["o aluno [ALUNO] programando"]          # nome de aluno nao sai do celular
+    assert len(FalsoOmni.pedidos) == antes                       # imagem nao passa pelo modelo de texto
+    st, img = pedir("GET", f"/api/arquivo?m={r['resposta']['id']}&n=imagem.jpg")
+    assert st == 200 and img.startswith(b"\xff\xd8\xff")
+    assert m.pedido_de_imagem("faça um plano de aula") is None
+
+
+def test_falha_ao_gerar_imagem_avisa_sem_quebrar(uc, monkeypatch):
+    m, pedir, _ = uc
+
+    def falha(desc, limite=150):
+        raise TimeoutError("demorou")
+    monkeypatch.setattr(m, "baixar_imagem", falha)
+    st, r = pedir("POST", "/api/enviar", {"texto": "imagem: um robô azul"})
+    assert st == 200 and "Nao consegui gerar a imagem" in r["resposta"]["texto"] and r["resposta"]["anexos"] == []
+
+
+def test_fotos_mais_faca_um_video_monta_mp4_no_celular(uc, monkeypatch):
+    m, pedir, _ = uc
+    chamadas = []
+
+    def falso_rodar(cmd, limite=180):
+        chamadas.append(cmd)
+        Path(cmd[-1]).write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 4000)
+        return 0, ""
+    monkeypatch.setattr(m, "rodar", falso_rodar)
+    foto = base64.b64encode(b"\xff\xd8\xff" + b"1" * 100).decode()
+    antes = len(FalsoOmni.pedidos)
+    st, r = pedir("POST", "/api/enviar", {"texto": "faça um vídeo de 5 segundos cada",
+                                          "arquivos": [{"nome": "a.jpg", "tipo": "image/jpeg", "dados": foto},
+                                                       {"nome": "b.jpg", "tipo": "image/jpeg", "dados": foto}]})
+    assert st == 200 and r["resposta"]["anexos"][0]["tipo"] == "video/mp4"
+    assert "2 foto(s), 5 s cada" in r["resposta"]["texto"] and "nada saiu do aparelho" in r["resposta"]["texto"]
+    assert len(FalsoOmni.pedidos) == antes                       # nao passou por IA externa
+    cmd = chamadas[0]
+    assert cmd[0] == "ffmpeg" and cmd.count("-i") == 2 and "libx264" in cmd
+    st, v = pedir("GET", f"/api/arquivo?m={r['resposta']['id']}&n=video.mp4")
+    assert st == 200 and v[4:8] == b"ftyp"
+    assert m.pedido_de_video("o vídeo da aula ficou bom?") is None
+
+
+def test_faz_dois_pontos_roda_so_a_tabela_do_cel_faz(uc, monkeypatch):
+    m, pedir, _ = uc
+    chamadas = []
+
+    def falso_rodar(cmd, limite=180):
+        chamadas.append(cmd)
+        return (0, "Entendi: cel lanterna ligar\nLanterna acesa.") if cmd[-1] != "--lista" else (0, "liga/apaga a lanterna")
+    monkeypatch.setattr(m, "rodar", falso_rodar)
+    antes = len(FalsoOmni.pedidos)
+    st, r = pedir("POST", "/api/enviar", {"texto": "faz: liga a lanterna; rm -rf ~"})
+    assert st == 200 and r["resposta"]["texto"].startswith("Feito.")
+    assert chamadas[0][-2:] == ["faz", "liga a lanterna; rm -rf ~"]   # um argumento so, sem shell: o cel faz decide
+    assert chamadas[0][0] == "bash" and len(FalsoOmni.pedidos) == antes
+    # sem o prefixo: conversa normal, nada roda
+    chamadas.clear()
+    st, r = pedir("POST", "/api/enviar", {"texto": "liga a lanterna"})
+    assert chamadas == [] and len(FalsoOmni.pedidos) == antes + 1
+
+
+def test_faz_desconhecido_mostra_a_lista(uc, monkeypatch):
+    m, pedir, _ = uc
+    monkeypatch.setattr(m, "rodar", lambda cmd, limite=180: (4, "Nao reconheci") if cmd[-1] != "--lista" else (0, "LISTA-AQUI"))
+    st, r = pedir("POST", "/api/enviar", {"texto": "faz: voar"})
+    assert "Não conheço essa ação" in r["resposta"]["texto"] and "LISTA-AQUI" in r["resposta"]["texto"]
+
+
+def test_habilidade_como_certo_sem_fonte_vira_conferir():
+    """06/12/2026 (reavaliacao): o plano trouxe '[Certo] Habilidade (Curriculo Paulista/BNCC - Eixo DS): "Desenvolver
+    algoritmos..."' sem fonte: texto oficial redigido pelo modelo. [Certo] so com fonte; o resto nao muda."""
+    import importlib.util as iu
+    spec = iu.spec_from_file_location("univo_servidor_h", SCRIPT)
+    m = iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    r = m.rebaixar_habilidade_sem_fonte(
+        '[Certo] Habilidade (Currículo Paulista/BNCC - Eixo DS): "Desenvolver algoritmos."\n\n**Plano**\n1. Aquecimento')
+    assert r.startswith("[CONFERIR: texto oficial da habilidade] Habilidade") and "**Plano**" in r
+    com_fonte = "[Certo] Habilidade do Currículo Paulista (Fonte: documento que o Rafael anexou)."
+    assert m.rebaixar_habilidade_sem_fonte(com_fonte) == com_fonte
+    assert m.rebaixar_habilidade_sem_fonte("[Certo] A LDB é de 1996.") == "[Certo] A LDB é de 1996."
+
+
+# ---------- P12 (07/12/2026): chat <-> univo-core do Termux ----------
+def test_termux_dois_pontos_manda_ao_univo_core_e_devolve_os_arquivos(uc, monkeypatch):
+    m, pedir, _ = uc
+    chamadas = []
+
+    def falso_rodar(cmd, limite=180, cwd=None):
+        if cmd[-1] == "cerebro":
+            return 0, "cerebro: Tailscale"
+        chamadas.append((cmd, cwd))
+        Path(cwd, "plano.pdf").write_bytes(b"%PDF-1.4 plano")
+        return 0, '  > escrever_arquivo {"caminho": "plano.pdf"}  (codigo)\nPronto: gerei o plano.pdf.'
+    monkeypatch.setattr(m, "rodar", falso_rodar)
+    antes = len(FalsoOmni.pedidos)
+    st, r = pedir("POST", "/api/enviar", {"texto": "termux: gere o plano de aula em PDF"})
+    assert st == 200 and r["resposta"]["cerebro"] == "univo-core"
+    assert r["resposta"]["texto"].startswith("Pronto: gerei o plano.pdf.") and "escrever_arquivo" not in r["resposta"]["texto"]
+    assert [a["nome"] for a in r["resposta"]["anexos"]] == ["plano.pdf"]
+    cmd, cwd = chamadas[0]
+    assert cmd[0] == "bash" and "-p" in cmd and "gere o plano de aula em PDF" in cmd[-1] and str(cwd) in cmd[-1]
+    assert len(FalsoOmni.pedidos) == antes                     # o chat nao pensou: quem fez foi o univo-core
+    st, v = pedir("GET", f"/api/arquivo?m={r['resposta']['id']}&n=plano.pdf")
+    assert st == 200 and v.startswith(b"%PDF")
+
+
+def test_anexo_vai_junto_para_a_pasta_do_termux_e_nao_volta_repetido(uc, monkeypatch):
+    m, pedir, _ = uc
+    vistos = []
+
+    def falso_rodar(cmd, limite=180, cwd=None):
+        if cmd[-1] == "cerebro":
+            return 0, ""
+        vistos.append(sorted(p.name for p in Path(cwd).iterdir()))
+        return 0, "Li o arquivo e nao gerei nada novo."
+    monkeypatch.setattr(m, "rodar", falso_rodar)
+    dados = base64.b64encode(b"a,b\n1,2\n").decode()
+    st, r = pedir("POST", "/api/enviar", {"texto": "termux: conte as linhas", "arquivos": [{"nome": "t.csv", "tipo": "text/csv", "dados": dados}]})
+    assert st == 200 and vistos == [["t.csv"]] and r["resposta"]["anexos"] == []
+
+
+def test_so_assunto_de_terminal_vai_ao_termux_sem_prefixo(uc):
+    m, _, _ = uc
+    assert m.pedido_de_terminal("gere um PDF com o plano de aula de redes") == "gere um PDF com o plano de aula de redes"
+    assert m.pedido_de_terminal("crie uma planilha com as notas da prova") is not None
+    assert m.pedido_de_terminal("univo-core: mostre a telemetria") == "mostre a telemetria"
+    assert m.pedido_de_terminal("o que é um PDF?") is None
+    assert m.pedido_de_terminal("bom dia, tudo bem?") is None
+    assert m.pedido_de_terminal("faz: liga a lanterna") is None
+
+
+def test_entregar_do_termux_poe_o_arquivo_numa_conversa_do_chat(uc, tmp_path):
+    m, pedir, _ = uc
+    arq = tmp_path / "relatorio.txt"
+    arq.write_text("ok", encoding="utf-8")
+    cid, rid = m.entregar_do_termux(arq, "Seu relatorio")
+    st, conv = pedir("GET", f"/api/conversa?id={cid}")
+    ult = conv["mensagens"][-1]
+    assert ult["papel"] == "univo" and ult["texto"] == "Seu relatorio" and ult["anexos"][0]["nome"] == "relatorio.txt"
+    st, v = pedir("GET", f"/api/arquivo?m={rid}&n=relatorio.txt")
+    assert st == 200 and v == b"ok"
+    cid2, _ = m.entregar_do_termux(arq)                          # a mesma conversa "Do Termux" junta as entregas
+    assert cid2 == cid

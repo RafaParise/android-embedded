@@ -2,6 +2,44 @@
 
 Formato: data · o que aconteceu · o certo. Lições do próprio Univo e do Rafael ficam no celular (`memoria lembrar licoes "..."`); estas vêm da revisão do Claude Code. Mais nova no topo.
 
+## 06/12/2026 ~19:15 — Google pessoal e a regra dos 7 dias (Claude)
+1. **Sintoma:** o Google pede "Confirme que é você" para os códigos alternativos, o "Sim" chega ao A12 mas ele ainda pede o
+   código de segurança do A12, e o código é recusado. **CAUSA** [Certo: support.google.com/accounts/answer/7162782]: aparelho,
+   telefone ou chave de acesso com menos de 7 dias na conta (A12 conectado de novo em 02/12 depois do root; senha trocada em 5/12)
+   = ação sensível bloqueada por 7 dias. **CERTO:** não insistir nem trocar mais nada sensível (zera a conta dos 7 dias);
+   tentar de novo a partir de 12/12. Em "Segurança > Atividades recentes" se vê a data de cada mudança.
+2. **ERRO do Claude:** ligar o Windows portátil na máquina virtual sem avisar que o PIN do Windows Hello e a chave de acesso
+   (presos ao TPM do PC) iam parar de valer. **CERTO:** antes de ligar um sistema em outra máquina ou de mexer no aparelho
+   que é a segunda etapa, gerar os códigos de recuperação de cada conta e guardar no cofre.
+
+## 06/12/2026 ~13:30 — e-mail .gov, MFA da Microsoft e apps com root (Claude)
+1. **ERRO:** dizer que a conta .gov "está bloqueada". **CERTO:** a SEDUC barra só apps de FORA (Thunderbird, rclone:
+   AADSTS7000112). Outlook, Teams e OneDrive oficiais funcionam no A12 mesmo com root (Outlook e OneDrive conferidos).
+2. **MFA:** o único método era o Microsoft Authenticator do Android antigo; sumiu no root, e o Authenticator NÃO abre com
+   root ("dispositivo desbloqueado por rooting") = bloqueio total. Não há autoatendimento: `aka.ms/mysecurityinfo` pede o
+   código antigo e o backup do Authenticator só traz o NOME da conta. **CERTO:** só o NIT da Diretoria de Ensino reseta.
+   Chamado ENVIADO em 06/12 13:21 (para o NIT da Diretoria de Ensino, com cópia para a DE; endereços e telefone em memoria/CHAMADO-TI-MFA.md).
+   Nunca sugerir contornar (ocultar root do Authenticator etc.): é segurança da SEDUC.
+3. **QR code:** só existe DEPOIS do reset (1º login no navegador → "Mais informações são necessárias" → QR na tela do
+   computador). Cadastrar no Authenticator do Redmi 9i da esposa (sem root; um app guarda as duas contas). Passo a passo:
+   `memoria/CHAMADO-TI-MFA.md`.
+4. **Tela inicial:** só entra app que FUNCIONA com root (regra do Rafael). Authenticator foi desinstalado do A12. Incluir
+   o que falta: `lawnchair-alfabetico.py --incluir-faltando --so-incluir --aplicar` (root de 60 min). Ícone na ordem velha =
+   `am force-stop app.lawnchair` e abrir a tela inicial de novo.
+5. **Rascunho no Outlook pelo navegador (CDP):** o link `deeplink/compose` ignora `cc=`; Cc = focar o campo, digitar e
+   tecla ";". NUNCA tecla Esc na janela de escrita: abre "Descartar mensagem?" com OK em foco.
+6. CPF, RG e telefone do Rafael entram SÓ no e-mail; nunca em arquivo, memória ou commit.
+7. **gov.br (conta do CPF) ≠ .gov da SEDUC (Microsoft).** O app Gov.br ABRE com root. Sem o código da verificação em duas
+   etapas (o app antigo morreu no root): tela do código → "Estou com dificuldades para gerar o código" → formulário oficial
+   `atendimento.servicos.gov.br/pt/desativar-2fa` (prova de vida + documento com CPF). Enviado em 06/12 ~13:55; resposta em
+   até 3 dias úteis só de o remetente de notificação do atendimento do gov.br (outro remetente = golpe). Outro celular NÃO é preciso
+   para o gov.br; para o .gov da SEDUC, sim (Redmi da esposa, depois do reset do NIT).
+8. **Onde o Rafael acessa o .gov HOJE (06/12):** no Windows portátil aberto numa janela do Linux (atalho "Windows
+   portátil" na barra; as sessões antigas valem, entra até na Sala do Futuro) e no Outlook web do "Navegador do Claude".
+   Copiar/colar entre Linux e Windows não funciona direto: atalho "Colar no Windows" digita o copiado. Fechar o
+   Windows sempre por Iniciar > Desligar. No app gov.br, uma conta por celular: logar a dele no celular de outra pessoa
+   DERRUBA a conta dela ("Cancelar vinculação"); o Microsoft Authenticator aceita várias contas.
+
 ## 06/11/2026 ~03:10 — revisão da conversa de 05/11 (22:21–22:52)
 1. **Nunca deixe o celular sem internet.** Você desligou o Wi-Fi E os dados ao "praticar": seu cérebro é um modelo na nuvem, você parou no meio e o Rafael religou à mão. Agora o `cel` RECUSA desligar a última conexão e ligar o modo avião (saída 3). Para testar rede: uma de cada vez, com a outra ligada, e religue logo.
 2. **Jamais peça desculpas** (pedido dele): fato seco e conserto; crítica = resposta com classe, ironia e sarcasmo, e depois a ação. Honestidade 100% continua.
@@ -175,3 +213,11 @@ Formato: data · o que aconteceu · o certo. Lições do próprio Univo e do Raf
   (aviso na tela); desligados aviso e registro so do uid 2000 (`magisk --sqlite "UPDATE policies SET logging=1,notification=1
   WHERE uid=2000"` desfaz). Tela acesa de madrugada era o modo brilho minimo do app Botoes (volume para baixo; prende a tela por
   24 h de proposito): nao e defeito; saber disso antes de mexer.
+
+- 06/12/2026 (Claude, diario #17): ERRO: disse que a ponte tem 64 ferramentas, mas 64 sao as ACOES do PC listadas por acao_pc; ferramentas MCP da ponte sao 14 | CERTO: ferramenta MCP = item mcp__ponte__* do seu esquema; acao do PC e outra coisa; numero que o Rafael vai repassar se confere antes
+
+- 06/12/2026 (Claude, diario #18): ERRO: descreveu o univo-sync como ciclo de melhoria do Univo sem ler o documento do projeto (e a rede da bancada, FortiGate, infraestrutura e telemetria) | CERTO: projeto citado pelo nome = buscar_saber com o nome exato e ler o projeto-ID--claude antes de afirmar
+
+- 06/12/2026 (Claude, diario #19): ERRO: piada desdenhando do Rafael ('aprenda a usar o Google') depois de um pedido simples | CERTO: humor seco sobre a situacao, nunca sobre a pessoa; pedido simples = resposta simples
+
+- 07/12/2026 (Claude, diario #20): Musicas ou informacao de videos: use a acao pc-midia-seal (o PC reconhece as musicas com SongRec e manda a lista ao app Univo e ao Download). Nao precisa mais montar pacote para o Claude. Antes de citar quantos arquivos ha, conte com ls | wc -l (eram 45, voce disse 41).

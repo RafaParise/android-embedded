@@ -62,7 +62,8 @@
     ],
     "pacotes": [
       "com.osp.app.signin"
-    ]
+    ],
+    "remocao_autorizada": "Rafael, 06/12/2026: 'remover a conta samsung e todos os seus servicos e residuos'. A conta ja nao existia no aparelho (sumiu na restauracao pos-desbloqueio); dados do pacote apagados com pm clear antes."
   },
   "S2b": {
     "aplicavel": true,
@@ -261,8 +262,8 @@
     ]
   },
   "STK": {
-    "aplicavel": true,
-    "descricao": "Menu da operadora no chip (SIM Toolkit). Sem uso comum; reativar se o menu da operadora fizer falta",
+    "aplicavel": false,
+    "descricao": "DESLIGADO em 07/12/2026: o app Meu Vivo nao funcionava e o Rafael notou os servicos do chip inativos; SIM Toolkit reativado (pm enable --user 0 com.android.stk com.android.stk2). Era o menu da operadora no chip.",
     "permitidos": [
       "com.android.stk",
       "com.android.stk2"

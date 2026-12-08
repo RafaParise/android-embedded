@@ -23,6 +23,9 @@ esac
 echo "settings $*" >> {tmp}/chamadas
 """)
     (bin_ / "am").write_text(f"#!/bin/sh\necho \"am $*\" >> {tmp}/chamadas\n")
+    (bin_ / "pidof").write_text(f"#!/bin/sh\n[ -f {tmp}/botoes_morto ] && exit 1\necho 1234\n")
+    (bin_ / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (bin_ / "getprop").write_text("#!/bin/sh\necho stopped\n")
     (bin_ / "magisk").write_text("#!/bin/sh\necho 'com.santander.app|com.santander.app'\necho 'br.gov.meugovbr|br.gov.meugovbr'\n")
     mod = tmp / "mod"
     mod.mkdir(exist_ok=True)
@@ -30,7 +33,9 @@ echo "settings $*" >> {tmp}/chamadas
     for f in bin_.iterdir():
         f.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_}:/usr/bin:/bin", "MODO_BANCO_DIR": str(mod),
-           "MODO_BANCO_SALVO": str(tmp / "salvo"), "MODO_BANCO_LOG": str(tmp / "log")}
+           "MODO_BANCO_SALVO": str(tmp / "salvo"), "MODO_BANCO_LOG": str(tmp / "log"), "MODO_BANCO_ADB": str(tmp / "adb"),
+           "MODO_BANCO_SPOOL": str(tmp / "spool")}
+    (tmp / "spool").mkdir(exist_ok=True)
     p = subprocess.Popen(["/bin/sh", str(SCRIPT), "vigiar-entrada"], stdin=subprocess.PIPE, env=env)
     p.communicate(entrada.encode(), timeout=30)
     return (tmp / "acess").read_text(), (tmp / "chamadas").read_text() if (tmp / "chamadas").exists() else ""
@@ -70,3 +75,70 @@ def test_inicio_do_processo_do_app_ja_ativa_e_servico_nao(tmp_path):
     assert acess == OUTRO and "force-stop" in cham
     acess, cham = rodar(b, "[0,9124,10234,com.mercadopago.wallet,service,{com.mercadopago.wallet/com.x.Sync}]\n", f"{KDE}:{BOT}:{OUTRO}")
     assert acess == f"{KDE}:{BOT}:{OUTRO}" and "force-stop" not in cham
+
+
+def test_criacao_da_tela_ja_ativa_o_modo_banco(tmp_path):
+    """06/12/2026: o Mercado Pago ja estava aberto e pediu a conferencia do Play antes de qualquer resume."""
+    acess, cham = rodar(tmp_path, "[0,5,6,com.mercadopago.wallet/.Splash,android.intent.action.MAIN,NULL,NULL,270532608]\n",
+                        f"{KDE}:{BOT}:{OUTRO}")
+    assert acess == OUTRO and "force-stop" in cham
+
+
+def test_telas_de_passagem_nao_devolvem_o_botoes(tmp_path):
+    linhas = ("[0,1,2,com.mercadopago.wallet/.Main]\n"
+              "[0,7,8,com.android.settings/com.android.settings.password.ConfirmDeviceCredentialActivity]\n"
+              "[0,9,9,com.android.vending/com.google.android.finsky.X]\n"
+              "[0,9,9,org.mozilla.fennec_fdroid/org.mozilla.fenix.customtabs.ExternalAppBrowserActivity]\n")
+    acess, _ = rodar(tmp_path, linhas, f"{KDE}:{BOT}:{OUTRO}")
+    assert acess == OUTRO and (tmp_path / "salvo").exists()      # continua no modo banco
+    acess, _ = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", acess)
+    assert acess == f"{KDE}:{BOT}:{OUTRO}"
+
+
+def test_botoes_morto_pelo_play_e_religado_ao_sair(tmp_path):
+    (tmp_path / "botoes_morto").write_text("")
+    acess, cham = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", f"{BOT}:{OUTRO}")
+    assert acess == f"{BOT}:{OUTRO}"
+    assert f"settings put secure enabled_accessibility_services {OUTRO}" in cham      # tirou...
+    assert f"settings put secure enabled_accessibility_services {BOT}:{OUTRO}" in cham  # ...e devolveu = religa
+
+
+
+def test_entrada_e_saida_viram_um_evento_cada(tmp_path):
+    import json
+    linhas = "[0,1,2,com.mercadopago.wallet/.Main]\n" * 3 + "[0,3,4,app.lawnchair/.Launcher]\n"
+    rodar(tmp_path, linhas, f"{KDE}:{BOT}:{OUTRO}")
+    ev = [json.loads(l) for f in (tmp_path / "spool").glob("*.jsonl") for l in f.read_text().splitlines()]
+    assert [e["detalhe"] for e in ev] == [{"acao": "entrou", "app": "com.mercadopago.wallet"}, {"acao": "saiu"}]
+
+
+def test_app_antifraude_desliga_o_adb_e_devolve_ao_sair(tmp_path):
+    # 07/12/2026: o Next se encerra com a depuracao ADB ligada; sem-adb.txt desliga o ADB so enquanto ele esta na frente
+    (tmp_path / "mod").mkdir(exist_ok=True)
+    (tmp_path / "mod" / "sem-adb.txt").write_text("# comentario\nbr.com.bradesco.next\n")
+    linhas = ("[0,9123,10234,br.com.bradesco.next,top-activity,{br.com.bradesco.next/br.com.next.Splash}]\n"
+              "[0,1,2,br.com.bradesco.next/.Home]\n")
+    _, cham = rodar(tmp_path, linhas, f"{BOT}")
+    assert "settings put global adb_enabled 0" in cham and (tmp_path / "salvo").exists()
+    assert cham.count("adb_enabled 0") == 1  # a 2a tela do mesmo app nao desliga de novo
+    _, cham = rodar(tmp_path, linhas + "[0,3,4,app.lawnchair/.Launcher]\n", f"{BOT}")
+    assert "settings put global adb_enabled 1" in cham
+
+
+def test_banco_sem_antifraude_nao_mexe_no_adb(tmp_path):
+    _, cham = rodar(tmp_path, "[0,1,2,com.mercadopago.wallet/.Main]\n[0,3,4,app.lawnchair/.Launcher]\n", f"{BOT}")
+    assert "adb_enabled" not in cham
+
+
+def test_antifraude_que_morre_ao_abrir_e_reaberto_uma_vez_sem_adb(tmp_path):
+    (tmp_path / "mod").mkdir(exist_ok=True)
+    (tmp_path / "mod" / "sem-adb.txt").write_text("br.com.bradesco.next\n")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    (bin_ / "monkey").write_text(f"#!/bin/sh\necho \"monkey $*\" >> {tmp_path}/chamadas\n")
+    (bin_ / "monkey").chmod(0o755)
+    abre = "[0,9123,10234,br.com.bradesco.next,top-activity,{br.com.bradesco.next/br.com.next.Splash}]\n"
+    launcher = "[0,3,4,app.lawnchair/.Launcher]\n"
+    _, cham = rodar(tmp_path, abre + launcher + launcher, f"{BOT}")
+    assert cham.count("monkey -p br.com.bradesco.next") == 1          # reabriu uma vez so
+    assert cham.count("adb_enabled 1") == 1                           # e no 2o launcher devolveu o ADB

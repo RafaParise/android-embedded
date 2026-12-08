@@ -50,7 +50,10 @@ fi
 mkdir -p "$MODDIR/system/fonts"
 for f in Roboto-Regular.ttf SEC-Light.ttf SEC-Regular.ttf SEC-Medium.ttf SEC-Bold.ttf; do
   [ -f "/system/fonts/$f" ] || continue
-  cp "$TTF" "$MODDIR/system/fonts/$f"
+  # 07/12/2026: o Fennec/Firefox acha a fonte pelo NOME INTERNO ("Roboto"), nao pelo arquivo; com o nome "Univo 5x7" ele nao
+  # achava o sans-serif e caia numa fonte monoespacada (CPF do gov.br com vaos). retro-roboto.ttf = o mesmo desenho com nome Roboto.
+  src="$TTF"; [ "$f" = Roboto-Regular.ttf ] && [ -s "$MODDIR/fonte/retro-roboto.ttf" ] && src="$MODDIR/fonte/retro-roboto.ttf"
+  cp "$src" "$MODDIR/system/fonts/$f"
   chmod 644 "$MODDIR/system/fonts/$f"
   chcon u:object_r:system_file:s0 "$MODDIR/system/fonts/$f" 2>/dev/null
 done

@@ -2,7 +2,10 @@
 # omni-local - cuida do OmniRoute LOCAL do celular (a reserva do comando ia; memoria/OMNIROUTE-CELULAR.md).
 # Quem chama e o PC (scripts/omniroute-celular.ps1, pelo ssh); no Termux tambem funciona na mao. Versao 2026-11-01.
 #   omni-local ligar | desligar | status
-#   omni-local provedor nvidia|gemini|openrouter   cria (ou atualiza) a conexao e testa; a chave vem pela ENTRADA PADRAO, nunca por argumento
+#   omni-local provedor nvidia|gemini|openrouter|groq|cohere|huggingface|nous-research   cria (ou atualiza) a conexao e testa; a chave vem pela ENTRADA PADRAO, nunca por argumento
+#   omni-local sem-chave duckduckgo-web|cloudflare-playground   provedor que nao pede chave (07/12/2026, os do PC)
+#   omni-local importar-do-pc                      le da ENTRADA PADRAO o export do OmniRoute do PC (copiar-chaves-do-pc.sh) e
+#                                                  cria/atualiza cada provedor; so imprime "provedor: ok|falhou" (07/12/2026)
 #   omni-local combos [ARQ.json]                   cria codigo, auditoria e rapido so com os modelos dos provedores que existem aqui
 #   omni-local testar [combo ...]                  uma pergunta curta por combo (padrao: codigo auditoria rapido)
 #   omni-local pronto                              cria ~/.omniroute/pronto se o combo codigo respondeu agora (e o que liga a reserva no ia)
@@ -92,12 +95,14 @@ provedor() {
   case "$id" in
     # Gemini: o Google passou a emitir chaves "AQ.xxxx" (53 caracteres, 01/11/2026) alem das antigas "AIza..." (39)
     nvidia) pre='nvapi-' ;; gemini) pre='AIza'; pre2='AQ.' ;; openrouter) pre='sk-or-' ;;
-    *) echo "Provedor desconhecido: '$id' (use nvidia, gemini ou openrouter)"; return 2 ;;
+    # 07/12/2026 (P13): os provedores das combos do PC, com chave NOVA do celular. Cohere e Nous nao tem prefixo fixo.
+    groq) pre='gsk_' ;; huggingface) pre='hf_' ;; cohere|nous-research) pre='' ;;
+    *) echo "Provedor desconhecido: '$id' (use nvidia, gemini, openrouter, groq, cohere, huggingface ou nous-research)"; return 2 ;;
   esac
   if [ -t 0 ]; then printf 'Cole a chave de %s (nao aparece na tela) e aperte Enter: ' "$id" >&2; IFS= read -rs chave; echo >&2
   else IFS= read -r chave || true; fi
   chave=$(printf '%s' "$chave" | tr -d '[:space:]')
-  case "$chave" in "$pre"*|"${pre2:-$pre}"*) ;; *) echo "A chave de $id tem que comecar com $pre${pre2:+ ou $pre2} (nada foi guardado)"; return 2 ;; esac
+  [ -z "$pre" ] || case "$chave" in "$pre"*|"${pre2:-$pre}"*) ;; *) echo "A chave de $id tem que comecar com $pre${pre2:+ ou $pre2} (nada foi guardado)"; return 2 ;; esac
   { [ "${#chave}" -ge 20 ] && [ "${#chave}" -le 200 ]; } || { echo "Tamanho da chave fora do esperado (nada foi guardado)"; return 2; }
   case "$chave" in *[!A-Za-z0-9_.-]*) echo "A chave tem caractere estranho (nada foi guardado)"; return 2 ;; esac
   precisa_no_ar || return 1
@@ -171,6 +176,9 @@ combos() {
   local plano; plano=$(python3 -I -c '
 import json, sys
 provs = set(sys.argv[2].split())
+# 07/12/2026: as combos do PC chamam alguns provedores pelo APELIDO (ddgw, cfp); a conexao tem o nome completo
+APELIDOS = {"ddgw": "duckduckgo-web", "cfp": "cloudflare-playground", "gem": "gemini", "or": "openrouter"}
+provs |= {a for a, nome in APELIDOS.items() if nome in provs}
 combos = json.load(open(sys.argv[1], encoding="utf-8"))
 try:
     atual = json.load(sys.stdin)
@@ -213,6 +221,62 @@ for c in combos:
   return $rc
 }
 
+sem_chave() { # 07/12/2026 (P13): os provedores SEM chave que as combos do PC usam (ddgw, cfp); lista fechada
+  local id="${1:-}"
+  case "$id" in duckduckgo-web|cloudflare-playground) ;; *) echo "use: omni-local sem-chave duckduckgo-web|cloudflare-playground"; return 2 ;; esac
+  precisa_no_ar || return 1; entrar || return 1
+  conexoes || return 1
+  if printf '%s\n' "$CONEX" | cut -d' ' -f2 | grep -x "$id" >/dev/null; then echo "$id: ja estava conectado"; return 0; fi
+  python3 -I -c 'import json,sys;print(json.dumps({"provider":sys.argv[1],"name":"celular-"+sys.argv[1],"apiKey":""}))' "$id" | api POST /api/providers sim
+  case "$COD" in 200|201) echo "$id: conectado (sem chave)" ;; *) echo "$id: recusado (HTTP $COD): $(limpa < "$RESP")"; return 1 ;; esac
+}
+importar_do_pc() { # 07/12/2026, decisao do Rafael ("Todas do PC"): as chaves do PC no celular. Nada de segredo na tela.
+  precisa_no_ar || return 1
+  local pw; pw=$(grep -m1 '^INITIAL_PASSWORD=' "$D/.env" 2>/dev/null | cut -d= -f2-)
+  [ -n "$pw" ] || { echo "Sem a senha inicial em $D/.env"; return 1; }
+  OL_PW="$pw" OL_BASE="$BASE" python3 -I -c '
+import http.cookiejar, json, os, sys, urllib.request
+dados = json.load(sys.stdin)
+cj = http.cookiejar.CookieJar(); op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+B = os.environ["OL_BASE"]
+def api(m, c, corpo=None):
+    r = urllib.request.Request(B + c, method=m, data=None if corpo is None else json.dumps(corpo).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with op.open(r, timeout=90) as x:
+            t = x.read(); return x.status, (json.loads(t) if t else {})
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+cod, _ = api("POST", "/api/auth/login", {"password": os.environ.pop("OL_PW")})
+if cod != 200: sys.exit(f"login recusado pelo OmniRoute do celular (HTTP {cod})")
+cod, lst = api("GET", "/api/providers?limit=5000")
+rows = lst if isinstance(lst, list) else (lst.get("connections") or lst.get("providers") or [])
+tem = {}
+for r in rows:
+    if isinstance(r, dict) and r.get("provider"): tem.setdefault(r["provider"], r.get("id"))
+for c in dados:
+    p = c.get("provider") or ""
+    if c.get("apiKeyDecryptFailed") or c.get("accessTokenDecryptFailed"):
+        print(f"{p}: pulado (o PC nao conseguiu abrir a credencial)"); continue
+    k, a = c.get("apiKey") or "", c.get("accessToken") or ""
+    if not (k or a):
+        print(f"{p}: sem chave (ja vem pelo sem-chave)"); continue
+    corpo = {"apiKey": k} if k else {}
+    if a: corpo["accessToken"] = a
+    if tem.get(p):
+        cod, _ = api("PATCH", f"/api/providers/{tem[p]}", corpo); cid = tem[p]; acao = "atualizado"
+    else:
+        corpo.update({"provider": p, "name": "pc-" + p})
+        cod, r = api("POST", "/api/providers", corpo); acao = "criado"
+        r = r.get("connection", r) if isinstance(r, dict) else {}
+        cid = r.get("id")
+    if cod not in (200, 201) or not cid:
+        print(f"{p}: recusado (HTTP {cod})"); continue
+    cod, t = api("POST", f"/api/providers/{cid}/test", {})
+    ok = isinstance(t, dict) and (t.get("valid") is True or t.get("ok") is True or t.get("success") is True)
+    res = "ok" if ok else "falhou (HTTP %s)" % cod
+    print(f"{p}: {acao}, teste {res}")
+'
+}
 apagar_combos() { # so os tres que este script cria
   precisa_no_ar || return 1; entrar || return 1
   api GET /api/combos
@@ -236,7 +300,7 @@ testar() {
   for c in "${lista[@]}"; do
     t0=$(date +%s)
     cod=$(printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -s -K - -m 150 -o "$RESP" -w '%{http_code}' -H 'Content-Type: application/json' \
-      -d "$(python3 -I -c 'import json,sys;print(json.dumps({"model":sys.argv[1],"max_tokens":200,"messages":[{"role":"user","content":"Responda so com a palavra: ok"}]}))' "$c")" "$BASE/v1/chat/completions")
+      -d "$(python3 -I -c 'import json,sys;print(json.dumps({"model":sys.argv[1],"max_tokens":1500,"messages":[{"role":"user","content":"Responda so com a palavra: ok"}]}))' "$c")" "$BASE/v1/chat/completions")
     saida=$(IA_K="$k" python3 -I -c '
 import json, os, re, sys
 cod, nome, seg = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -293,6 +357,8 @@ case "${1:-ajuda}" in
   provedor) shift; provedor "$@" ;;
   tirar) shift; tirar "$@" ;;
   combos) shift; combos "$@" ;;
+  sem-chave) shift; sem_chave "$@" ;;
+  importar-do-pc) importar_do_pc ;;
   apagar-combos) apagar_combos ;;
   testar) shift; testar "$@" ;;
   pronto) pronto ;;

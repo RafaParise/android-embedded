@@ -4,6 +4,19 @@ O Claude escreve; chega ao Univo como `pc-receitas-android` e vale sem internet 
 Tudo pelo `cel` (porta 5555 do adb: qualquer rede). Marcas: [Conferido 05/11] = o comando existe neste aparelho
 (consulta, sem mudar nada); [Sem conferir] = documentação do Android, testar antes de confiar.
 
+## O motor do `ia` agora é o univo-core [06/12/2026, provado no A12]
+`ia`, `ia codigo`, `ia auditoria` e `ia rapido` abrem o univo-core (a IA própria do Rafael, ~/projetos/univo-core): mesmo
+cérebro (combo do OmniRoute), saber offline (`univo saber buscar`), ponte e busca na web. Sair: `sair` ou Ctrl+D.
+Reserva: `IA_MOTOR=qwen ia` abre o Qwen Code de antes. Modelos pequenos (`ia pc`, `ia local`, `ia chat`) seguem no Qwen.
+
+## Trocar de aparelho, resetar, fazer root ou ligar o Windows em outra máquina [06/12/2026]
+ANTES de qualquer um desses: o "portão das contas" de `pc-guia-sistemas-e-contas` (seção 0). Dois métodos por conta em
+dois aparelhos, códigos de recuperação no cofre, PROVA de login em janela anônima noutro aparelho, cofre em 3 cópias com
+SHA-256 igual. Google: aparelho com menos de 7 dias na conta não faz ação sensível (códigos alternativos); depois de um
+reset, não trocar nada sensível e esperar. Desde 06/12 VOCÊ EXECUTA (root com `cel sh "su -c ..."`; o resto pelos scripts),
+com o "sim" dele no dia e a frase que ELE digita no terminal (`confirmar-irreversivel.sh`); você nunca digita, lê ou guarda
+senha, código ou essa frase. Cofre: `pc-cofre-recuperacao`; root: `pc-root-plano`.
+
 ## Pedido direto = comando direto (regra do Rafael, 05/11: "ativar apenas falando, sem ficar procurando")
 Se o pedido bate com uma linha daqui, rode o comando NA HORA, sem buscar antes, e mostre a saída real.
 | Ele fala | Você roda |
@@ -448,12 +461,48 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - **Prova:** `pidof a12m` vazio; `su -c sh /data/adb/modules/univo-sistema/service.sh --estado`; `systemctl --user is-active telemetria-bancada.timer`.
 
 ## Tela inicial (Lawnchair) e ícones pixel (02/12/2026)
-- Ordem alfabética e apps faltando: `python3 scripts/root/lawnchair-alfabetico.py --incluir-faltando --aplicar` (depois de
-  `python3 scripts/icones-univo.py exportar`). A 1ª linha da 1ª tela é do Resumo. Univo-Core = atalho fixado do Termux:Widget.
+- Ordem alfabética e apps faltando: `python3 scripts/root/lawnchair-alfabetico.py --incluir-faltando --so-incluir --aplicar`
+  (depois de `python3 scripts/icones-univo.py exportar`; sem `--aplicar` = simulação; `--exceto pacote1,pacote2` deixa
+  fora). Desde 06/12 é o caminho certo: insere os que faltam e a ordem fica com o módulo a12-alfabetico, que desvia do
+  Painel Univo e da barra de baixo (o `--aplicar` sem `--so-incluir` é da grade antiga e não conhece os widgets). Precisa
+  de root (liberar-root-60min). O banco agora é `launcher_5_4_6.db` (o script acha sozinho). Univo-Core = atalho fixado.
+- **Regra do Rafael (06/12/2026):** na tela inicial só entra app que FUNCIONA com root. O Microsoft Authenticator não
+  abre com root, então foi desinstalado do A12; o MFA do .gov fica num aparelho sem root (ver "E-mail de professor (.gov)").
+  Testados com root em 06/12 e incluídos: Maps, OneDrive (logado), Teams, SOU.SP (chega ao "Entrar com o gov.br"), MJ PDF,
+  aRDP Free, Miracast Shortcut, Relógio (Fossify), VLC.
 - **Botão Ordem-A-Z (04/12/2026):** módulo Magisk `a12-alfabetico` (`scripts/root/modulo-alfabetico`: `Ordenar.java` → `ordenar.dex`,
   roda com `app_process` e o SQLite do Android, mesma regra do script do PC). Gatilho: atalho `~/.shortcuts/tasks/Ordem-A-Z` do
   Termux:Widget só cria `~/.cache/ordenar-az` vazio; o `service.sh` do módulo (root) vê o arquivo em até 3 s e ordena. Também
   pelo botão **Ação** do módulo no Magisk. Log `/data/adb/a12-alfabetico.log`, cópia de antes `/data/adb/a12-alfabetico-antes.db`.
+- **Painel Univo (widget, 05/12/2026):** app Botões 2.9 (`apps/botoes`: `PainelWidget`, `PainelServico`, `Painel`, `Leitura`).
+  7 páginas numa faixa 4x1: AGORA (dia, data, bateria, °C, RAM, CPU), CPU (barra por núcleo), MEMÓRIA (RAM, troca, interno,
+  cartão), BATERIA (mA, V, mAh, saúde), REDE (Wi-Fi dBm/Mbps, cabo/DMZ, VPN), ARENA (consoles, arquivos de jogos, controles),
+  APARELHO. Arrastar para cima/baixo ou tocar = próxima página; atualiza a cada 5 s só com a tela acesa (laço no `Servico`).
+  Pôr na tela: segurar a tela vazia > Widgets > Botões > Painel Univo > arrastar para a linha de cima (o Resumo do Lawnchair
+  foi desligado em Resumo > Mostrar na tela inicial; religar lá desfaz). Cada widget novo começa numa página diferente.
+  O uso por núcleo, o calor do processador, a troca e os jogos vêm do coletor do shell (`painel/coletor.sh`, só lê, dorme
+  com a tela apagada): `cel painel ligar|parar|status` (sobe no boot). Sem coletor, a barra do núcleo mostra a frequência.
+  `Ordenar.java` (05/12) pula as células de widget; `ordenar.dex` novo no módulo desde 05/12 16:55.
+- **App Univo: OUVIR a resposta (05/12/2026):** botão OUVIR/PARAR em cada resposta do Univo. Usa o TextToSpeech do Android
+  (Google TTS, voz pt-BR offline, sem conta nem internet nova): ponte `UnivoApp.falar/calar` no `Univo.java`, `<queries>`
+  com `TTS_SERVICE` no manifesto (sem isso o Android 11+ esconde o motor). 1ª fala leva ~4 s (carrega a voz). Código e
+  link viram "bloco de código"/"link". Compilar: `pwsh scripts/celular-kit/univo-chat/app/compilar.ps1` e
+  `adb install -r diagnostico/univo.apk`; a página (`index.html`) vai por scp para `~/kit/univo-chat/`.
+- **Chat Univo: travas (05/12/2026):** nome depois de aluno/aluna vira [ALUNO] antes da IA; código de habilidade não dado
+  vira [CONFERIR]; preço sem pesquisa = [Palpite]; 429 dentro do fluxo ou resposta vazia = tenta o próximo combo/reserva.
+  Avaliar: `python3 ~/kit/univo-chat/avaliar.py` no Termux.
+- **App Univo: gerar imagem (05/12/2026):** escreva "desenhe ...", "imagem: ..." ou "gere/crie/faça uma imagem de ...".
+  Vai ao Pollinations (gratuito, sem conta; `enhance=true` reescreve e traduz o pedido). Limite grátis medido: 1 imagem a
+  cada 45 s por IP (PC e celular dividem o IP); vem com a marca "@pollinations.ai". O pedido sai do celular (nome de aluno
+  já mascarado). A imagem fica na conversa (`~/univo-chat/arquivos/`).
+- **App Univo: fotos viram vídeo (05/12/2026):** anexe fotos e escreva "faça um vídeo" (ou "monte um slideshow de 5
+  segundos cada"): MP4 1280x720 com transição, montado NO celular pelo ffmpeg do Termux (nada sai do aparelho; 3 fotos em
+  ~5 s). Até 40 fotos, 1 a 15 s cada (padrão 3).
+- **App Univo: SALVAR (05/12/2026):** imagem e vídeo do chat têm o botão SALVAR, que grava na Galeria (Pictures/Univo ou
+  Movies/Univo) pelo MediaStore, sem permissão de armazenamento.
+- **App Univo: modo agente "faz:" (05/12/2026):** "faz: liga a lanterna", "faz: modo jogo", "faz: a VPN está ligada?"
+  roda o `cel faz` (só a tabela fixa de ações; o texto vai como 1 argumento, sem shell, e nunca vira comando). Sem o
+  prefixo "faz:" o chat só conversa. Ação desconhecida = mostra a lista (`cel faz --lista`). Medido: ~1 s.
   Fixar o botão: segurar a tela inicial > Widgets > Termux:Widget > Termux shortcut > Ordem-A-Z. Não inclui app novo (isso
   segue pelo `lawnchair-alfabetico.py --incluir-faltando` do PC).
 - **Relógio com ponteiros (04/12/2026):** `icones_desenho.relogio_dinamico` gera ícone ADAPTATIVO + layer-list (mostrador,
@@ -528,8 +577,9 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - Lição: overlay com alvo `android` entregue por módulo Magisk quebra todo app da DenyList. Temas globais de cor e root-com-DenyList não combinam.
 
 ## Gerente do cartão (a12-sd, 03/12/2026)
-- O que é: módulo Magisk que leva ao cartão a dashcam caída na interna (1 dia), fotos/capturas (30), filmes/música (7) e downloads de 50 MB+ (14),
-  conferindo md5 com o cache descartado; apps e dados de app ficam SEMPRE na interna. Só roda carregando, frio e de tela apagada.
+- O que é: módulo Magisk que leva ao cartão a dashcam caída na interna (1 dia), fotos/capturas (7), filmes/música (1) e downloads de 50 MB+ (3) (idades de 06/12),
+  conferindo md5 com o cache descartado; apps e dados de app ficam SEMPRE na interna. Roda de hora em hora carregando, frio, com o
+  Open Camera fechado e tela apagada OU 15 min sem toque; interna ≥ 85% = emergência (até fora da tomada, bateria ≥ 30%).
 - Ver: `sh /data/adb/modules/a12-sd/sd-gerente.sh estado` (root) ou, no PC, `python3 scripts/root/sd-gerente.py estado`.
 - Ligar de verdade: só pelo PC (`sd-gerente.py ligar`), que confere cada arquivo contra o backup do PC (copia-a12.py).
 - O Univo NÃO liga, NÃO desliga e NÃO desfaz (root é do Claude local): se o Rafael pedir, mande para a caixa de recados.
@@ -656,3 +706,97 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - Montar e instalar: `python apps/botoes/construir.py` e `adb install -r ~/.local/share/kit-botoes/Botoes.apk` (o
   `--instalar` completo só para aparelho novo). Ícones novos: `python scripts/icones-univo.py tudo` e depois `pacote`
   (precisa do `br.embeeded.papel` instalado: `pwsh scripts/celular-kit/papel/compilar.ps1` + `adb install -r diagnostico/papel.apk`).
+
+## Celular cheio, bateria e cabo (06/12/2026)
+- `cel espaco`: memória interna x cartão; acusa vídeos do Open Camera em DCIM/OpenCamera (o lugar é Cartão SD > Dashcam).
+  O Termux:Boot avisa "Celular quase cheio" abaixo de 3 GB (no boot e de hora em hora). Com 0 bytes o Android fecha apps e
+  recusa instalar (aconteceu em 06/12: 18 GB de vídeo). Mover arquivo do Rafael = Claude, com md5 a frio nas cópias.
+- `cel viagem iniciar` agora percebe gravação indo para a memória interna: para e ensina trocar a pasta no Open Camera.
+- `cel bateria status|economia|normal|auto`: economia de energia da Samsung (`cmd power set-mode`). O `auto` roda a cada
+  10 min: < 20% fora da tomada liga (marca `~/.cache/cel-bateria-ligou`) e pausa o painel; carregando ou ≥ 50% desliga só
+  a que ele ligou; com a viagem gravando só avisa. Desfazer: `cel bateria normal`.
+- `cel cabo ligar|desligar|status` também pelo `cel faz` ("liga o cabo", "internet pelo cabo").
+- "Feche o app Botões" no Mercado Pago: módulo modo banco (root) desde 06/12 pega a abertura mais cedo
+  (wm_create_activity), ignora telas de passagem (Play, biometria, teclado) e religa o Botões se o Play o matou (`curar`).
+
+## Telemetria: o que o Univo vê (06/12/2026)
+- Tópico `tel-a12.md` (vem do PC no `memoria atualizar`): começa por "Alertas e o que aconteceu (24 h)"; depois métricas
+  (bateria, calor, RAM, rede, armazenamento), apps em primeiro plano e eventos. Pergunta "como está o celular?" = leia os
+  alertas primeiro e responda com os números.
+- Os scripts gravam o que aconteceu em `/sdcard/Android/media/com.termux/univo-tel/spool/AAAAMMDD.jsonl` (só palavras fixas
+  e números); o PC busca pelo adb. Frase que o `cel faz` não entendeu conta como "ENSINAR" para o Claude.
+
+## E-mail de professor (.gov) e MFA no celular (06/12/2026) — para o Univo saber responder
+Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
+- A conta de professor (.gov da SEDUC) NUNCA fica bloqueada: o que a SEDUC barra são APPS de 3ª parte (Thunderbird, rclone =
+  `AADSTS7000112: Application ... is disabled`). Apps oficiais da Microsoft (Outlook, Teams, OneDrive) e o navegador
+  (outlook.office.com) entram normal — INCLUSIVE no A12 com root.
+- E-mail no A12: está no **Outlook oficial** (recebendo, conferido 06/12). Se a lista aparecer vazia, é só sincronização.
+- MFA: o Microsoft Authenticator NÃO ABRE no A12 por causa do ROOT ("dispositivo desbloqueado por rooting"). O único método
+  do Rafael estava no Android antigo e morreu no root → bloqueio total (sem SMS/ligação de reserva). Esconder o root NÃO
+  resolve (cadastrar método novo exige um 2º fator válido) e não se faz à toa.
+- SAÍDA: a TI da SEDUC reseta o MFA (chamado pronto em DECISOES.md 06/12). Depois, cadastrar o Authenticator num aparelho
+  SEM root — ex.: o Redmi 9i da esposa (um app do Authenticator guarda as duas contas, sem precisar de perfil separado).
+  O QR code só aparece DEPOIS do reset, no 1º login pelo navegador ("Mais informações são necessárias"); antes disso não
+  há QR (o mysecurityinfo pede o código antigo). O Authenticator foi desinstalado do A12 em 06/12 a pedido do Rafael.
+  Chamado pronto: `memoria/CHAMADO-TI-MFA.md`.
+- O que o Univo responde se perguntado: "O .gov não está bloqueado — só o Thunderbird. Seu e-mail funciona no Outlook do
+  celular, no notebook e no PC. O código do Authenticator não gera aqui por causa do root; para voltar a ter código, a TI da
+  SEDUC precisa resetar o seu MFA, e aí você cadastra num celular sem root." NUNCA sugerir contornar a segurança da SEDUC.
+
+## Banco que fecha sozinho (07/12/2026)
+- Conferir SEMPRE pela foto da tela (app na frente), nunca pelo processo: app que cai em sequência sempre tem um processo novo.
+- Next e Vivo se encerram pelo antifraude mesmo na DenyList e sem ADB [Certo: fotos de 07/12]; Sabesp e Neoenergia abrem
+  com a DenyList. O modo banco tem o `sem-adb.txt` (desliga o ADB enquanto o app abre), DESLIGADO por não resolver o Next.
+
+## WhatsApp da escola pelo Univo (07/12/2026)
+- O que é: o WhatsApp Web do PC (Navegador do Claude, sessão do Rafael) lido com "acesso humano"; só leitura.
+- Como pedir no celular: `acao_pc` com `pc-whatsapp-canal` (o que saiu no canal Educação de São Paulo: pode resumir),
+  `pc-whatsapp-turmas` (quantas mensagens e arquivos por turma) e `pc-whatsapp-grupos` (avisos e datas das escolas).
+- Turmas e grupos: você recebe SÓ números; o resumo e a lista de quem mandou vão para a pasta Download do celular pelo
+  KDE Connect. NÃO abra esses arquivos nem leia nomes de aluno: diga ao Rafael que chegaram.
+- Não funciona? O PC precisa estar no Linux com o Navegador do Claude aberto no WhatsApp Web
+  (`~/Projetos/parise-linux/scripts/navegador-claude.sh abrir https://web.whatsapp.com/`).
+- Enviar mensagem: ainda NÃO existe (fica para depois, com prévia e o "sim" do Rafael por lote).
+
+## Univo Chat e univo-core juntos (07/12/2026)
+- No app Univo: comece com `termux:` (ou só peça um arquivo: "gere um PDF...", "crie uma planilha...") e o univo-core do
+  Termux faz na pasta `~/univo-chat/trabalho/ID_DA_CONVERSA`; os arquivos voltam como anexo para baixar.
+- No Termux: `univo-chat entregar ARQUIVO "texto"` põe o arquivo na conversa "Do Termux" do app.
+- Terminal: o atalho Univo-Core abre o terminal; `ia`, `univo` ou `univo-core` entram na IA; sair volta ao terminal.
+- Cofre de senhas: `cofre estado|ligar|desligar|endereco|copia` (memoria/COFRE-SENHAS.md). Nunca ler senha.
+
+## Vídeos e músicas: a IA "vê" vídeos (07/12/2026)
+- Pedido no celular: ação `pc-midia-seal` (ponte) -> o PC traz os vídeos novos de Download/Seal, reconhece as músicas
+  (SongRec), lê o texto da tela e manda `musicas-seal.txt` ao app Univo e ao Download. Leva alguns minutos.
+- No PC: `python3 scripts/midia/midia.py analisar PASTA [--fala]` -> relatorio.txt, relatorio.json, musicas.txt.
+  `--fala` transcreve local (faster-whisper, sem internet). Vídeo com aluno: NÃO.
+
+## PC: sensores e RGB (07/12/2026)
+- Ações da ponte: `pc-sensores` (temperaturas, uso de cada núcleo, GPU, NVMe, memória, rede), `pc-rgb-univo` (azul),
+  `pc-rgb-jogo` (arco-íris), `pc-rgb-noite` (apagado). O RGB é o OpenRGB (no Linux, no lugar do Armoury Crate/Aura).
+- Widget "Painel Univo PC" na área de trabalho do PC (o Rafael adiciona pelo menu). Nunca pôr widget por script do Plasma.
+- Som do PC no JBL sem a barra de tarefas: `python3 scripts/som-pc.py saida jbl` (ação `pc-som-jbl`). Nunca reiniciar o PipeWire.
+
+## Cofre: arquivos de senha em texto (07/12/2026)
+- Arquivo com senha/códigos em texto (txt, json, códigos de recuperação) vai ao cofre como NOTA SEGURA:
+  `bash scripts/cofre/importar-arquivos.sh [ARQ...]` numa janela do Konsole; o RAFAEL digita e-mail e senha mestra.
+  Cópias iguais viram uma nota; cada nota é conferida no cofre e só com APAGAR digitado as cópias somem (shred).
+  Senhas do Edge: `--edge ARQ.csv` (ele exporta). Cofre recusou o login? Olhar `~/cofre/logs/vaultwarden.log` no A12
+  (07/12: era um PONTO no fim do e-mail). O Univo nunca lê nem digita a senha mestra.
+
+## ARENA: jogos do celular no PC (07-08/12/2026)
+- A biblioteca está no cartão do A12: `/storage/1A2B-3C4D/ARENA-jogos` (255 GB: PS2 142, PS3 50, PSP 15, XBOX360 15...).
+- Levar ao PC: `bash scripts/arena-copiar-do-celular.sh` (sistemas leves) ou `... "PSP" "Wii"`; arquivo a arquivo com
+  reserva em outro disco: `ARENA_RESERVA=/var/mnt/hdd1tb/ARENA-jogos ARENA_PULAR="nome" ... --por-arquivo PS2`.
+  Só copia, nunca apaga; para antes de o NVMe ficar com menos de 15 GB.
+- ISO de PS2 -> CHD (sem perda, menor): `bash scripts/arena-iso-para-chd.sh PASTA` (apaga a ISO do PC só depois do
+  `chdman verify`; a do celular fica).
+- No PC o ARENA procura em `~/Jogos/ARENA-jogos` e `/var/mnt/hdd1tb/ARENA-jogos` (dados/config.json, pastas_de_procura).
+  Perfil gráfico "automático" (rebaixa sozinho se travar). Lossless/lsfg-vk DESLIGADO para emulador (só soma atraso a
+  60 fps); jogo travado em 30: `LSFG_PROCESS=arena-2x`. Saves do RetroArch do celular já juntados aos do PC.
+
+## IA no celular: o que abre (08/12/2026)
+- `ia` (ou `univo`) abre SEMPRE o Univo (univo-core): nuvem do PC -> OmniRoute do celular -> PC -> modelo do celular.
+  O OpenCode (tela preta) só abre com `ia glm`, de propósito.
+- Arquivo para baixar no chat: `univo-chat entregar ARQ "texto"`. Pedido ao Claude do PC: `caixa pedido "titulo"`.

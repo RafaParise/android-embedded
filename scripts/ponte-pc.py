@@ -83,7 +83,7 @@ MAX_PAREAMENTOS_PENDENTES = 5
 URL_PUBLICA_PADRAO = "http://100.64.0.1:20130"     # o PC na Tailscale (IP fixo do aparelho); --url-publica troca
 URL_PUBLICA_OK = re.compile(r"http://[A-Za-z0-9.\-]{1,100}:\d{2,5}")
 TOKEN_OK = re.compile(r"[A-Za-z0-9_\-]{32,128}")
-ARQUIVOS_KIT_CELULAR = {"ia": "bin/ia", "caixa": "bin/caixa", "saida": "bin/saida", "guarda": "bin/guarda", "cel": "bin/cel", "memoria": "bin/memoria", "link": "bin/link", "controle_tv": "bin/controle-tv", "pedidos": "bin/pedidos", "telemetria": "bin/telemetria", "usbc": "bin/usbc", "rede_root": "bin/rede-root", "boot": "boot/iniciar-a12", "qwen_md": "QWEN.md", "status_py": "status/status_univo.py", "status_js": "status/status_univo.cjs", "status_json": "status/frases-status.json"}  # o que o instalador leva ao celular
+ARQUIVOS_KIT_CELULAR = {"ia": "bin/ia", "caixa": "bin/caixa", "saida": "bin/saida", "guarda": "bin/guarda", "cel": "bin/cel", "memoria": "bin/memoria", "link": "bin/link", "controle_tv": "bin/controle-tv", "pedidos": "bin/pedidos", "telemetria": "bin/telemetria", "usbc": "bin/usbc", "rede_root": "bin/rede-root", "cofre": "bin/cofre", "boot": "boot/iniciar-a12", "qwen_md": "QWEN.md", "status_py": "status/status_univo.py", "status_js": "status/status_univo.cjs", "status_json": "status/frases-status.json"}  # o que o instalador leva ao celular
 # Telemetria de aparelhos (17/11/2026): perfis de hardware/software/rede, SEM dado pessoal, que o celular manda pela Tailscale.
 # A base fica na univo-sync (memoria/telemetria/ esta fora do git); `telemetria resumo` no PC refaz o PERFIS.md.
 TELEMETRIA_DIR = os.environ.get("UNIVO_TELEMETRIA_DIR", _CAMINHO_PC('Projetos', 'univo-sync', 'memoria', 'telemetria', 'perfis'))
@@ -173,6 +173,18 @@ ACOES_PC = {
     "pc-som-celular-desligar": ("o celular deixa de ser alto-falante do PC", "som-pc.py", "celular", "desligar"),
     "pc-suspender": ("suspende o PC em 8 s (o Moonlight ou o ligar-pc acordam); recusa durante copia ou backup", "pc-suspender.py"),
     "pc-suspender-testar": ("so diz se o PC poderia suspender agora (nao suspende)", "pc-suspender.py", "--testar"),
+    # 07/12/2026 (PEDIDOS-07-12 P5): WhatsApp do PC (WhatsApp Web no Navegador do Claude), so LEITURA com acesso humano.
+    # Canal e publico e volta ao Univo; grupos de escola e de turma NUNCA voltam a IA: so numeros, e o arquivo vai ao A12 pelo KDE Connect.
+    # 07/12/2026 (P14): sensores e RGB do PC (OpenRGB = o Aura da placa TUF B550M-PLUS e das memorias no Linux)
+    "pc-sensores": ("temperaturas, uso de cada nucleo, GPU, NVMe, placa, memoria, disco e rede do PC (so leitura)", "pc-hardware.py", "sensores"),
+    "pc-rgb-univo": ("luzes RGB do PC no azul do Univo", "pc-hardware.py", "rgb", "univo"),
+    "pc-rgb-jogo": ("luzes RGB do PC em arco-iris (modo jogo)", "pc-hardware.py", "rgb", "jogo"),
+    "pc-rgb-noite": ("apaga as luzes RGB do PC", "pc-hardware.py", "rgb", "noite"),
+    # 07/12/2026 (P6): a IA "ve" os videos do Seal (musica pelo SongRec, texto da tela, fala local) e manda a lista ao app
+    "pc-midia-seal": ("traz os videos novos da pasta do Seal, reconhece as musicas e o texto na tela e manda a lista ao app Univo e ao Download (segundo plano)", "midia/midia.py", "seal", "--fundo"),
+    "pc-whatsapp-canal": ("le o canal Educacao de Sao Paulo no WhatsApp do PC e mostra as publicacoes da semana (conteudo publico)", "whatsapp/whatsapp.py", "canal", "--mostrar"),
+    "pc-whatsapp-turmas": ("conta mensagens e arquivos/fotos dos grupos de turma (so numeros); quem mandou o que vai ao celular do Rafael pelo KDE Connect, sem passar pela IA", "whatsapp/whatsapp.py", "turmas", "--mandar-celular"),
+    "pc-whatsapp-grupos": ("le os grupos das escolas em segundo plano; o resumo de datas e avisos (feito pela IA local do PC) chega ao celular do Rafael pelo KDE Connect, sem passar por voce", "whatsapp/whatsapp.py", "grupos", "--fundo", "--mandar-celular"),
 }
 MAX_NAVEGADOR_POR_MINUTO = 6                        # a ferramenta navegador_ler abre um navegador sem tela a cada chamada
 
@@ -195,7 +207,8 @@ DOCS_MEMORIA = ["CLAUDE.md"] + [f"memoria/{n}.md" for n in (
     "ESTADO", "DISPOSITIVO", "DECISOES", "INTEGRACAO-A12", "ESPECIALISTA-A12", "RADAR-DESEMPENHO", "VPN-SEMPRE-ATIVA", "ANTIVIRUS",
     "TELA-APAGADA", "QWEN-CELULAR", "PROTOCOLO-IAS", "ECOSSISTEMA-IA", "LINUX-A12", "CONTROLES-GAMESIR", "OBS-ESTUDIO",
     "ADGUARD-PC", "COPIA-E-RESTAURAR", "MAPAS-LUGARES", "GUIA-IA-NO-CELULAR", "PLAY-PARA-FONTE", "WEBCAM-E-RECUPERACAO",
-    "PLANO-UNIVO", "CONFERENCIA-PEDIDOS", "ACESSO-REMOTO", "LICOES-UNIVO", "RECEITAS-ANDROID", "VOZ-OFFLINE", "UNIVO-ALINHAMENTO")]
+    "PLANO-UNIVO", "CONFERENCIA-PEDIDOS", "ACESSO-REMOTO", "LICOES-UNIVO", "RECEITAS-ANDROID", "VOZ-OFFLINE", "UNIVO-ALINHAMENTO",
+    "GUIA-SISTEMAS-E-CONTAS", "COFRE-RECUPERACAO", "ROOT-PLANO")]
 DOCS_UNIVO_ANDROID = ["memoria/BLUEPRINT-A12.md", "memoria/PLANO.md"]  # em C:\Projetos\univo-android (lista fechada)
 PASTAS_FORA_MEMORIA = {"qwen-celular", "hermes-trabalho", "_univo-trabalho", "node_modules", ".git", "backups", "backup", "diagnostico", "venv", ".venv"}
 _RE_ALUNO = re.compile(r"(?i)mapao|mapão|aluno|alunos|boletim|notas[ _-]?(finais|bimestr)|\bRA\s*[:=]?\s*\d{6,}")
@@ -395,8 +408,14 @@ junta("deny", ["Bash(pkg upgrade*)", "Bash(pkg uninstall*)", "Bash(pkg remove*)"
                "Bash(cel sh rm -rf*)", "Bash(cel sh input keyevent 26*)", "Bash(cel sh input keyevent 223*)", "Bash(cel sh svc power*)",
                # 05/11: o Univo pos o microfone em "sempre" sem pedido e o JBL ficou com som de ligacao
                "Bash(cel microfone sempre*)", "Bash(cel microfone desligado*)", "Bash(cel sh *mic-bt.modo*)",
-               # 03/12/2026 (auditoria): root e so do Claude local (regra do Rafael); o cel sh tambem recusa no codigo
-               "Bash(su)", "Bash(su *)", "Bash(cel sh su*)", "Bash(cel sh *su -c*)", "Bash(cel sh *magisk*)", "Bash(cel sh *resetprop*)"])
+               # 06/12/2026: comando cru de disco/particao segue proibido para todos (so pelos scripts do projeto, com trava)
+               "Bash(*mkfs*)", "Bash(*wipefs*)", "Bash(*dd *of=/dev/*)", "Bash(cel sh *dd *of=/dev/*)", "Bash(*fastboot *)"])
+# 06/12/2026 (pedido do Rafael: "minha IA deve ser capaz de realizar todos os processos para nao depender do Claude"):
+# root deixa de ser so do Claude. O su PERGUNTA no terminal (ask) e o Magisk pede o toque e a digital do Rafael a cada su;
+# o irreversivel passa pela trava comum scripts/confirmar-irreversivel.sh (frase digitada pelo Rafael).
+_ROOT = ["Bash(su)", "Bash(su *)", "Bash(cel sh su*)", "Bash(cel sh *su -c*)", "Bash(cel sh *magisk*)", "Bash(cel sh *resetprop*)"]
+tira("deny", _ROOT)
+junta("ask", _ROOT)
 dados["permissions"] = regras
 ferr = dados.get("tools") if isinstance(dados.get("tools"), dict) else {}
 ferr["approvalMode"] = "yolo"  # sem perguntar (pedido do Rafael, 04/11); o deny acima segue bloqueando
@@ -501,6 +520,9 @@ ponte_instalar() {
   cat > "$B/.rede-root.novo" <<'@@FIM_REDER@@' || cat_falhou=1
 @@REDER@@
 @@FIM_REDER@@
+  cat > "$B/.cofre.novo" <<'@@FIM_COFRE@@' || cat_falhou=1
+@@COFRE@@
+@@FIM_COFRE@@
   cat > "$T/.iniciar-a12.novo" <<'@@FIM_BOOT@@' || cat_falhou=1
 @@BOOT@@
 @@FIM_BOOT@@
@@ -509,16 +531,16 @@ ponte_instalar() {
 @@FIM_QWEN@@
   if [ "$cat_falhou" != 0 ] || [ ! -s "$B/.ia.novo" ] || [ ! -s "$B/.caixa.novo" ] || [ ! -s "$B/.saida.novo" ] || [ ! -s "$B/.guarda.novo" ] || [ ! -s "$B/.cel.novo" ] || [ ! -s "$B/.memoria.novo" ] || [ ! -s "$B/.link.novo" ] || [ ! -s "$B/.controle-tv.novo" ] || [ ! -s "$B/.pedidos.novo" ] || [ ! -s "$B/.telemetria.novo" ] || [ ! -s "$B/.usbc.novo" ] || [ ! -s "$B/.rede-root.novo" ] || [ ! -s "$T/.iniciar-a12.novo" ] || [ ! -s "$Q/.QWEN.md.novo" ]; then
     echo "Nao consegui gravar os arquivos novos (armazenamento cheio?). Nada foi trocado; libere espaco e rode de novo."
-    rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
+    rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$B/.cofre.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
   fi
-  for f in "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.link.novo" "$T/.iniciar-a12.novo"; do
-    "$BASH" -n "$f" 2>/dev/null || { echo "O arquivo '$f' chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1; }
+  for f in "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.link.novo" "$B/.cofre.novo" "$T/.iniciar-a12.novo"; do
+    "$BASH" -n "$f" 2>/dev/null || { echo "O arquivo '$f' chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$B/.cofre.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1; }
   done
   if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()); ast.parse(open(sys.argv[2], encoding="utf-8").read()); ast.parse(open(sys.argv[3], encoding="utf-8").read()); ast.parse(open(sys.argv[4], encoding="utf-8").read()); ast.parse(open(sys.argv[5], encoding="utf-8").read()); ast.parse(open(sys.argv[6], encoding="utf-8").read())' "$B/.memoria.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" 2>/dev/null; then
-    echo "O arquivo memoria, controle-tv, pedidos, telemetria, usbc ou rede-root chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
+    echo "O arquivo memoria, controle-tv, pedidos, telemetria, usbc ou rede-root chegou com erro de sintaxe (download cortado?). Nada foi trocado; rode de novo."; rm -f "$B/.ia.novo" "$B/.caixa.novo" "$B/.saida.novo" "$B/.guarda.novo" "$B/.cel.novo" "$B/.memoria.novo" "$B/.link.novo" "$B/.controle-tv.novo" "$B/.pedidos.novo" "$B/.telemetria.novo" "$B/.usbc.novo" "$B/.rede-root.novo" "$B/.cofre.novo" "$T/.iniciar-a12.novo" "$Q/.QWEN.md.novo"; return 1
   fi
 @@BLOCO_TOKEN@@
-  for f in ia caixa saida guarda cel memoria link controle-tv pedidos telemetria usbc rede-root; do
+  for f in ia caixa saida guarda cel memoria link controle-tv pedidos telemetria usbc rede-root cofre; do
     [ -e "$A/$f" ] || { [ -e "$B/$f" ] && cp -p "$B/$f" "$A/$f"; }
     chmod 755 "$B/.$f.novo" && mv -f "$B/.$f.novo" "$B/$f" && echo "  [ok]  comando $f instalado em ~/bin" || { echo "  [--]  nao consegui instalar o comando $f"; rm -f "$B/.$f.novo"; erro=1; }
   done
@@ -530,7 +552,17 @@ ponte_instalar() {
   mv -f "$Q/.QWEN.md.novo" "$Q/QWEN.md" && echo "  [ok]  ~/.qwen/QWEN.md atualizado (instrucoes do Qwen)" || { echo "  [--]  nao consegui atualizar o QWEN.md"; rm -f "$Q/.QWEN.md.novo"; erro=1; }
   mkdir -p "$HOME/kit/scripts-qwen"
   # 12/11: a IA e' so o comando `ia` (Univo sempre ligado dentro dele): os comandos antigos saem
-  rm -f "$B/univo" "$B/qwen-pc" "$B/qwen-local" "$B/qwen-nuvem" && echo "  [ok]  a IA e' o comando ia (Univo, qwen-pc, qwen-local e qwen-nuvem removidos)"
+  { grep -q qwen "$B/univo" 2>/dev/null && rm -f "$B/univo"; rm -f "$B/qwen-pc" "$B/qwen-local" "$B/qwen-nuvem"; } && echo "  [ok]  comandos antigos do Qwen removidos"
+  # 07/12/2026 (pedido do Rafael): o Termux e' um TERMINAL de verdade; `ia`, `univo` ou `univo-core` entram na IA e sair dela
+  # volta ao terminal. `univo` COM argumentos (univo agenda, univo status...) segue sendo o univo-core puro.
+  printf '%s\n' '#!/data/data/com.termux/files/usr/bin/bash' '# univo-core: conversa com a IA Univo (o mesmo que ia)' 'exec bash "${0%/*}/ia" "$@"' > "$B/univo-core" && chmod 755 "$B/univo-core" \
+    && printf '%s\n' '#!/data/data/com.termux/files/usr/bin/bash' '# univo: sozinho abre a IA (como ia); com argumentos (agenda, status...) e o univo-core puro' \
+       '[ $# -eq 0 ] && exec bash "${0%/*}/ia"' 'for u in "$PREFIX/bin/univo" "$HOME/projetos/univo-core/bin/univo"; do [ -f "$u" ] && exec bash "$u" "$@"; done' 'echo "univo-core nao instalado"; exit 1' > "$B/univo" && chmod 755 "$B/univo" \
+    && echo "  [ok]  comandos ia, univo e univo-core abrem a IA (sair dela volta ao terminal)" || { echo "  [--]  nao consegui criar univo/univo-core"; erro=1; }
+  mkdir -p "$HOME/.shortcuts" && printf '%s\n' '#!/data/data/com.termux/files/usr/bin/bash' \
+    '# Univo Core na tela inicial (widget do Termux): o TERMINAL do Univo; ia, univo ou univo-core = conversar com a IA' \
+    "printf '\\033[38;2;0;120;212mUnivo - terminal.  ia | univo | univo-core = conversar com a IA (sair dela volta aqui)\\033[0m\\n'" \
+    'exec bash -l' > "$HOME/.shortcuts/Univo-Core" && chmod 700 "$HOME/.shortcuts/Univo-Core" && echo "  [ok]  atalho Univo-Core abre o terminal do Univo"
   C="$HOME/.termux/colors.properties"
   if grep -q "^# Univo-kit v3" "$C" 2>/dev/null; then echo "  [ok]  cores Univo do Termux ja aplicadas"
   else mkdir -p "$HOME/.termux" "$A"; [ -e "$C" ] && [ ! -e "$A/colors.properties" ] && ! grep -q "^# Univo-kit" "$C" && cp -p "$C" "$A/colors.properties"
@@ -690,6 +722,8 @@ class Ponte:
         try:  # o mapa de cada projeto (o que e, limites, regras e cada arquivo): o univo-android sabe o que existe e onde
             mapas = self._modulo_projetos().MAPAS
             for mapa in sorted(mapas.glob("*.md")) if mapas.is_dir() else []:
+                if _RE_ALUNO.search(mapa.stem):
+                    continue  # 05/12/2026: nome com "aluno" (ex.: ordoc-alunos) nunca vai ao celular, mesmo sem dado de aluno dentro
                 poe("pc-projeto-" + re.sub(r"[^a-z0-9]+", "-", mapa.stem.lower()).strip("-") + ".md", mapa, 130_000)
         except ErroPonte:
             pass
@@ -996,7 +1030,7 @@ class Ponte:
         textos = self._arquivos_kit_celular()
         versao = self.kit_versao()
         delimitadores = {}
-        for chave, nome in (("ia", "IA"), ("caixa", "CAIXA"), ("saida", "SAIDA"), ("guarda", "GUARDA"), ("cel", "CEL"), ("memoria", "MEM"), ("link", "LINK"), ("controle_tv", "CTV"), ("pedidos", "PED"), ("telemetria", "TEL"), ("usbc", "USBC"), ("rede_root", "REDER"), ("boot", "BOOT"), ("qwen_md", "QWEN"), ("status_py", "STPY"), ("status_js", "STJS"), ("status_json", "STJSON"), ("mescla", "PY")):
+        for chave, nome in (("ia", "IA"), ("caixa", "CAIXA"), ("saida", "SAIDA"), ("guarda", "GUARDA"), ("cel", "CEL"), ("memoria", "MEM"), ("link", "LINK"), ("controle_tv", "CTV"), ("pedidos", "PED"), ("telemetria", "TEL"), ("usbc", "USBC"), ("rede_root", "REDER"), ("cofre", "COFRE"), ("boot", "BOOT"), ("qwen_md", "QWEN"), ("status_py", "STPY"), ("status_js", "STJS"), ("status_json", "STJSON"), ("mescla", "PY")):
             texto = _MESCLA_PY.rstrip("\n") if chave == "mescla" else textos[chave]
             delim = f"PONTE_FIM_{nome}_{hashlib.sha256(texto.encode('utf-8')).hexdigest()[:8].upper()}"
             if delim in texto.split("\n"):
@@ -1005,7 +1039,7 @@ class Ponte:
         bloco_env = _BLOCO_TOKEN_NOVO.replace("@@TOKEN@@", token) if token is not None else _BLOCO_TOKEN_JA_TEM  # (nome sem "token = " colado: o varredor de segredos do sync pega)
         valores = {
             "VERSAO": versao, "URL": url, "BLOCO_TOKEN": bloco_env,
-            "IA": textos["ia"], "CAIXA": textos["caixa"], "SAIDA": textos["saida"], "GUARDA": textos["guarda"], "FIM_GUARDA": delimitadores["GUARDA"], "CEL": textos["cel"], "FIM_CEL": delimitadores["CEL"], "MEM": textos["memoria"], "FIM_MEM": delimitadores["MEM"], "LINK": textos["link"], "FIM_LINK": delimitadores["LINK"], "CTV": textos["controle_tv"], "FIM_CTV": delimitadores["CTV"], "PED": textos["pedidos"], "FIM_PED": delimitadores["PED"], "TEL": textos["telemetria"], "FIM_TEL": delimitadores["TEL"], "USBC": textos["usbc"], "FIM_USBC": delimitadores["USBC"], "REDER": textos["rede_root"], "FIM_REDER": delimitadores["REDER"], "BOOT": textos["boot"], "QWEN_MD": textos["qwen_md"], "MESCLA_PY": _MESCLA_PY.rstrip("\n"),
+            "IA": textos["ia"], "CAIXA": textos["caixa"], "SAIDA": textos["saida"], "GUARDA": textos["guarda"], "FIM_GUARDA": delimitadores["GUARDA"], "CEL": textos["cel"], "FIM_CEL": delimitadores["CEL"], "MEM": textos["memoria"], "FIM_MEM": delimitadores["MEM"], "LINK": textos["link"], "FIM_LINK": delimitadores["LINK"], "CTV": textos["controle_tv"], "FIM_CTV": delimitadores["CTV"], "PED": textos["pedidos"], "FIM_PED": delimitadores["PED"], "TEL": textos["telemetria"], "FIM_TEL": delimitadores["TEL"], "USBC": textos["usbc"], "FIM_USBC": delimitadores["USBC"], "REDER": textos["rede_root"], "FIM_REDER": delimitadores["REDER"], "COFRE": textos["cofre"], "FIM_COFRE": delimitadores["COFRE"], "BOOT": textos["boot"], "QWEN_MD": textos["qwen_md"], "MESCLA_PY": _MESCLA_PY.rstrip("\n"),
             "FIM_IA": delimitadores["IA"], "FIM_CAIXA": delimitadores["CAIXA"], "FIM_SAIDA": delimitadores["SAIDA"], "FIM_BOOT": delimitadores["BOOT"], "FIM_QWEN": delimitadores["QWEN"], "FIM_PY": delimitadores["PY"],
             "STPY": textos["status_py"], "FIM_STPY": delimitadores["STPY"], "STJS": textos["status_js"], "FIM_STJS": delimitadores["STJS"], "STJSON": textos["status_json"], "FIM_STJSON": delimitadores["STJSON"],
         }

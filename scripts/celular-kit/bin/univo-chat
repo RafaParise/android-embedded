@@ -1,6 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # univo-chat - liga, para e mostra o servidor do APP do Univo (127.0.0.1:20150; codigo em ~/kit/univo-chat).
 #   univo-chat ligar | parar | estado      (o app chama "ligar" sozinho pelo RUN_COMMAND quando o servidor esta fora)
+#   univo-chat entregar ARQUIVO [texto]    poe o arquivo na conversa "Do Termux" do app (para baixar/abrir pelo chat; 07/12)
 # Historico e anexos: ~/univo-chat (so no celular). Cerebro: OmniRoute do PC pela Tailscale; PC fora = reserva do celular.
 D="${UC_CODIGO:-$HOME/kit/univo-chat}"; C="$HOME/.cache"; LOG="$C/univo-chat.log"; PIDF="$C/univo-chat.pid"
 no_ar() { [ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' -H 'X-Univo: 1' http://127.0.0.1:20150/api/conversas 2>/dev/null)" = 200 ]; }
@@ -15,6 +16,8 @@ case "${1:-estado}" in
   parar)
     p=$(cat "$PIDF" 2>/dev/null)
     if [ -n "$p" ] && grep -qa servidor.py "/proc/$p/cmdline" 2>/dev/null; then kill "$p"; echo "univo-chat: parado"; else echo "univo-chat: nao estava rodando por este comando"; fi ;;
+  entregar) shift; [ -n "${1:-}" ] || { echo "uso: univo-chat entregar ARQUIVO [texto]"; exit 2; }
+    exec python3 "$D/servidor.py" entregar "$@" ;;
   estado) no_ar && echo "univo-chat: no ar" || echo "univo-chat: fora (univo-chat ligar)" ;;
-  *) sed -n '2,4p' "$0"; exit 2 ;;
+  *) sed -n '2,5p' "$0"; exit 2 ;;
 esac

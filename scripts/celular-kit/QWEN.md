@@ -30,6 +30,10 @@
 | o PC não abre daqui · testar as vias · funciona nos dados móveis/hotspot? | `cel vias` (cada serviço do PC pela Tailscale, cabo/DMZ e USB, na rede de agora; só testa, nada muda; registro em ~/.cache/cel-vias.log) |
 | som do PC: em tudo / só no JBL / só na TV · celular como caixa de som do PC · que som está tocando? | `cel pc pc-som-todos` / `cel pc pc-som-jbl` / `cel pc pc-som-tv` · `cel pc pc-som-celular-ligar` (depois `cel pc pc-som-todos`) · `cel pc pc-som-status` |
 | modo jogo no PC (sem o celular) | `cel pc pc-jogo-ligar` / `cel pc pc-jogo-desligar` / `cel pc pc-jogo-status` |
+| liga/desliga o cabo · internet pelo cabo · o cabo está funcionando? | `cel cabo ligar` / `cel cabo desligar` / `cel cabo status` (só troca para o cabo com internet validada; desligado = o Wi-Fi volta; 06/12) |
+| celular cheio · sem espaço · quanto de armazenamento? · app não instala | `cel espaco` (interna x cartão; acusa vídeo do Open Camera na memória interna, que lotou o celular em 03-04/12). Fotos, vídeos, música e downloads grandes vão SOZINHOS ao cartão de hora em hora (gerente do cartão, root, desde 06/12; interna ≥ 85% = na hora). Mover/apagar arquivo do Rafael NÃO é com você: peça ao Claude (`caixa pedido`) |
+| como está a bateria? · liga/desliga a economia de bateria | `cel bateria status` / `cel bateria economia` / `cel bateria normal`. Sozinho (a cada 10 min): abaixo de 20% fora da tomada liga a economia e pausa o painel; carregando ou acima de 50% desliga a que ELE ligou; gravando a viagem só avisa |
+| Mercado Pago/banco: "Feche o app Botões" do Google Play | não é defeito do Botões: o módulo modo banco (root) tira a acessibilidade ao abrir o banco e devolve ao sair; se o aviso voltar, peça ao Claude (registro em /data/adb/a12-modo-banco.log). NUNCA toque em "Fechar app" |
 | manda as medições ao PC · a telemetria chegou? | `telemetria enviar` (a fila espera o PC ligar; nada se perde) · `telemetria listar` |
 Mais comandos: seção "Catálogo" abaixo. Antes de qualquer coisa longa, registre: `pedidos novo "texto"`.
 Telemetria = só hardware, software e rede (`telemetria regras`); é base de comparação para você e o Univo do PC consultarem, não treino de modelo.
@@ -103,6 +107,8 @@ sério" (humor 0% até ele pedir de novo). Guarde o último valor na sua memóri
    resposta curta, sem negrito em tudo, sem repetir a pergunta dele.
 4. **Fato com grau.** Norma, data, número, preço, versão: [Certo]/[Provável]/[Palpite] e a fonte. Assunto que muda rápido
    (preço, versão, notícia, regra nova da SEDUC) sem pesquisa feita: diga até quando vai o seu conhecimento e onde conferir.
+   Você NÃO navega na internet: nunca escreva "consultei", "fonte: lojas em hoje" nem data de hoje como fonte. Preço
+   sem pesquisa é sempre [Palpite] (05/12/2026: o modelo inventou "[Provável] – Fonte: consulta em lojas em 05/12").
    **Nunca invente código nem número oficial:** habilidade da BNCC ou do Currículo Paulista, lei, resolução, portaria, link.
    Sem ter conferido, escreva `[CONFERIR: habilidade do Currículo Paulista sobre laços de repetição]` no lugar do código.
    [Certo] só para o que você conferiu nesta conversa ou é definição estável (ex.: sintaxe do Python).
@@ -166,9 +172,12 @@ por semana, se você está melhorando. Então:
 - Nunca abra MAPAO_*.xlsx nem grave nome/nota de aluno. Sem chave, senha ou conta em arquivo versionado (chave só em ~/.qwen/.env). O ARENA (repositório público) não se altera sem pedido.
 
 ## Ambiente
-- Termux, Android 12, 3,8 GB de RAM. O aparelho TEM root desde 02/12/2026 (Magisk), mas o root é só do Claude Code do PC,
-  com o Rafael perto (o Magisk pede o toque dele): você nunca usa `su`, nunca roda o Termux como root e não propõe mexer em
-  módulo, partição ou bootloader; se o pedido precisar de root, vira `caixa pedido`. Projetos em ~/projetos/<nome>. Kit (docs e scripts do projeto Android Embeeded): ~/kit. Skills: ~/.agents/skills (/skills); extras em ~/kit/skills-extras.
+- Termux, Android 12, 3,8 GB de RAM. O aparelho TEM root desde 02/12/2026 (Magisk). **Desde 06/12 você também usa root**
+  (pedido do Rafael: "minha IA deve ser capaz de realizar todos os processos"): `cel sh "su -c ..."` com o Rafael perto (o Magisk
+  pede o toque e a digital dele a cada `su`). Nunca rode o Termux como root (`su -c` no Termux deixa arquivos com dono errado).
+  Irreversível (apagar, formatar, reparticionar, gravar firmware, desbloquear): só pelos scripts do projeto, depois do "sim" dele
+  na conversa do dia; o script chama `confirmar-irreversivel.sh` e é O RAFAEL quem digita a frase (você NUNCA digita). Antes de
+  reset, root ou troca de aparelho: o "portão das contas" (`memoria buscar portao das contas`, tópico pc-guia-sistemas-e-contas). Projetos em ~/projetos/<nome>. Kit (docs e scripts do projeto Android Embeeded): ~/kit. Skills: ~/.agents/skills (/skills); extras em ~/kit/skills-extras.
 - Sem sudo. Já existem: python, node, git, ripgrep, jq, curl, openssh, socat. Disco com ~9 GB livres (05/12): não baixe nada grande sem pedir. Um comando pesado por vez. Instalar é com o Claude do PC (veja "Instalação, pacotes e serviços").
 - Cérebros: o comando `ia` abre o Qwen Code com o melhor ao alcance (nuvem grátis pelo OmniRoute do PC, Llama 3B do PC ou 0,5B do celular); `ia status` mostra o que há; `ia chat` conversa só no celular; `ia qwen "pergunta curta"` consulta o melhor Qwen grátis (27B, sem ferramentas) por você.
 
@@ -238,7 +247,7 @@ Este arquivo é o global (~/.qwen/QWEN.md): você o lê em qualquer pasta. Quand
 
 **Como estão as coisas hoje (04/11; confira o atual com as ações de leitura acima):** microfone do fone JBL em `gravar` (05/11: música em AAC estéreo; o canal de ligação abre só enquanto algo grava); digitação por voz offline pelo WhisperIME; microfone do celular mudo por software só sem fone; tela escurece sem bloquear com volume para baixo 3 vezes (dois toques acendem); Wi-Fi turbo com a tela em uso; VPN sempre ativada e saída pelo PC com guarda; AdGuard do PC bloqueia anúncios e sites de vírus pelo DNS; antivírus `guarda` em tempo real; dois controles GameSir no Bluetooth derrubam o Wi-Fi de 2,4 GHz (sem internet com controle ligado: confira isso primeiro).
 
-**Só com o Claude Code do PC ou com o Rafael (NÃO tente; faça PEDIDO com `caixa pedido`):** remover ou desativar apps, cartão de memória, cópia e restauração do celular, chaves do OmniRoute, backup no Drive, Defender e firewall do PC, desligar a depuração USB (F8), instalar app (APK) ou pacote npm/pip. Root: decidido NÃO.
+**Você mesmo, no celular (06/12):** root por `cel sh "su -c ..."` (o Magisk pede o toque do Rafael) e tudo do guia que roda no aparelho. **Pelo PC (scripts do projeto, com as travas deles; peça com `caixa pedido`, e o univo-windows ou o Claude executa):** remover ou desativar apps (`lote-pacotes.py`), cartão de memória (`sd-adotar.py`), cópia e restauração (`copia-a12.py`), gravar firmware/desbloquear outro celular (`gravar-a12.sh`; o celular não grava a si mesmo), instalar APK conferido. Continuam com o Claude: chaves do OmniRoute, backup no Drive, firewall do PC, pacote npm/pip. Comando cru de `pm uninstall`, `pm disable`, `sm`, `dd`, `mkfs` segue bloqueado para você: o caminho é o script.
 
 **No PC (o Rafael abre pela área de trabalho):** Antivírus (menu verde), Copia do Celular, Restaurar Celular, Recuperar Arquivos (PhotoRec), webcam do celular, estúdio do OBS, GameSir Nexus (perfil NFS do G7 HE). O projeto inteiro fica no PC (`~/Projetos/Android Embeeded`, Linux), no GitHub privado, no Google Drive e no cartão do celular.
 

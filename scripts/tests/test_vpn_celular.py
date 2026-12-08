@@ -443,7 +443,7 @@ def test_erro_de_ambiente_vira_saida_2(v, capsys):
 
 
 def test_nome_da_saida_vem_do_dns_e_nao_do_hostname_do_windows(v):
-    s = json.dumps({"Self": {"HostName": "RafaParise", "DNSName": "rafaparise.exemplo.ts.net.", "Online": True}, "Peer": {}})
+    s = json.dumps({"Self": {"HostName": "RafaParise", "DNSName": "rafaparise.SEU-TAILNET.ts.net.", "Online": True}, "Peer": {}})
     assert v.le_pc(PREFS_OK, s)["nome"] == "rafaparise"
     s = json.dumps({"Self": {"HostName": "RafaParise", "Online": True}, "Peer": {}})
     assert v.le_pc(PREFS_OK, s)["nome"] == "RafaParise", "sem DNSName, cai no HostName"

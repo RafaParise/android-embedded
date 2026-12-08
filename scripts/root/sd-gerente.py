@@ -145,7 +145,7 @@ def instalar():
              f"p=$(cat {DADOS}/laco.pid 2>/dev/null); if [ -n \"$p\" ] && grep -q sd-gerente /proc/$p/cmdline 2>/dev/null; then "
              f"pkill -P $p; kill $p; sleep 1; [ -d /proc/$p ] && kill -9 $p; fi; "
              f"setsid sh {MOD}/service.sh </dev/null >/dev/null 2>&1 & echo instalado, modo: $(cat {DADOS}/modo)"))
-    print("o laco espera 10 min depois do boot e roda a cada 6 h; em modo simular so anota (veja: simular / estado)")
+    print("o laco espera 10 min depois do boot e roda de hora em hora; em modo simular so anota (veja: simular / estado)")
 
 
 def ligar():

@@ -181,7 +181,10 @@ def comando_app(rodar=rodar):
     if cod != 0:
         return ["flatpak", "run", APP]
     bitrate = os.environ.get("TV_BITRATE_KBIT", "8000")
-    audio = os.environ.get("TV_AUDIO_BUFFER_MS", "400")
+    # 06/12/2026: 400 ms de reserva no som (01/12, contra cortes) atrasavam a imagem junto (o mux espera o som) e o Rafael
+    # reclamou de "muito atraso". O link medido e forte (-39 dBm, 144 Mbit/s, 1,8 % de reenvio): 120 ms bastam.
+    # Voltar cortes de som? TV_AUDIO_BUFFER_MS=250 no ambiente.
+    audio = os.environ.get("TV_AUDIO_BUFFER_MS", "120")
     return ["flatpak", "run", "--user", f"--env=ND_BITRATE_KBIT={bitrate}", f"--env=ND_AUDIO_BUFFER_MS={audio}",
             f"{APP}//{RAMO_CORRIGIDO}"]
 

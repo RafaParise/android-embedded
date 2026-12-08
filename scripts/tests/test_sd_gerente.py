@@ -23,6 +23,7 @@ def sd(tmp_path, request):
         d.mkdir()
     (bat / "status").write_text("Charging\n")
     (bat / "temp").write_text("300\n")
+    (bat / "capacity").write_text("80\n")
     cache = tmp_path / "drop_caches"
     cache.write_text("")
     agora = int(time.time())
@@ -38,7 +39,8 @@ def sd(tmp_path, request):
     def roda(*args, env_extra=None, path_extra=None):
         env = {"PATH": (f"{path_extra}:" if path_extra else "") + "/usr/bin:/bin", "SD_INTERNA": str(interna),
                "SD_CARTAO": str(cartao), "SD_DADOS": str(dados), "SD_CACHE": str(cache), "SD_BATERIA": str(bat),
-               "SD_AGORA": str(agora), "SD_USO_INTERNA": "50", "SD_USO_CARTAO": "50", "SD_TELA_APAGADA": "1"}
+               "SD_AGORA": str(agora), "SD_USO_INTERNA": "50", "SD_USO_CARTAO": "50", "SD_TELA_APAGADA": "1",
+               "SD_CAMERA": "0"}
         env.update(env_extra or {})
         p = subprocess.Popen([request.param, str(SCRIPT), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         saida, _ = p.communicate(timeout=60)
@@ -107,7 +109,7 @@ def test_sem_carga_ou_quente_nao_mexe(sd, ajuste, motivo):
 def test_tela_acesa_e_cartao_cheio_nao_mexem(sd):
     sd.ligar()
     velho = sd.arquivo("Music/m.mp3", 30)
-    assert "tela acesa" in sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0"})[1]
+    assert "em uso" in sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "2"})[1]
     assert "acima de 95%" in sd.roda("ciclo", env_extra={"SD_USO_CARTAO": "96"})[1]
     assert velho.exists()
 
@@ -160,10 +162,11 @@ def test_interna_cheia_leva_mais_cedo(sd):
     sd.ligar()
     a20 = sd.arquivo("DCIM/Camera/a20.jpg", 20)
     a5 = sd.arquivo("DCIM/Camera/a5.jpg", 5)
-    sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "75"})   # 30 dias -> 15
-    assert not a20.exists() and a5.exists()
-    sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "90"})   # -> 3 dias
-    assert not a5.exists()
+    a2 = sd.arquivo("DCIM/Camera/a2.jpg", 2)
+    sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "75"})   # 7 dias -> 4
+    assert not a20.exists() and not a5.exists() and a2.exists()
+    sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "90"})   # emergencia: tudo que nao mudou nos ultimos 30 min
+    assert not a2.exists()
 
 
 def test_escondidos_parciais_e_pastas_escondidas_ficam(sd):
@@ -389,3 +392,68 @@ def test_arquivo_de_hoje_nao_sai_a_noite_no_fuso_de_brasilia(sd, hora_utc):
     sd.roda("ciclo", env_extra={"SD_AGORA": str(agora), "SD_FUSO": str(fuso)})
     assert hoje.exists(), "o video de hoje saiu antes da hora"
     assert not velho.exists() and (sd.cartao / "Dashcam" / velho.name).exists()
+
+
+
+# ---- 06/12/2026: a tela fica SEMPRE acesa no cabo (stay_on 7) e o gerente nunca rodava; 18 GB de dashcam lotaram a interna
+def test_tela_acesa_mas_parado_ha_15_min_roda(sd):
+    sd.ligar()
+    velho = sd.arquivo("Music/m.mp3", 3)
+    rc, s = sd.roda("ciclo", env_extra={"SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "20"})
+    assert "levou 1" in s and not velho.exists(), s
+
+
+def test_emergencia_roda_fora_da_tomada_com_bateria(sd):
+    sd.ligar()
+    (sd.bat / "status").write_text("Discharging\n")
+    v = sd.arquivo("DCIM/OpenCamera/VID_a.mp4", 0.1)          # 2 h e pouco atras
+    rc, s = sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "99", "SD_TELA_APAGADA": "0", "SD_OCIOSO_MIN": "0"})
+    assert "levou 1" in s and not v.exists() and (sd.cartao / "Dashcam" / "VID_a.mp4").exists(), s
+
+
+def test_emergencia_com_bateria_baixa_nao_roda(sd):
+    sd.ligar()
+    (sd.bat / "status").write_text("Discharging\n")
+    (sd.bat / "capacity").write_text("20\n")
+    v = sd.arquivo("Music/m.mp3", 30)
+    rc, s = sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "99"})
+    assert "nao esta carregando" in s and v.exists()
+
+
+def test_arquivo_mexido_ha_pouco_fica_mesmo_na_emergencia(sd):
+    sd.ligar()
+    p = sd.interna / "DCIM" / "OpenCamera" / "VID_gravando.mp4"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"x" * 100)
+    os.utime(p, (sd.agora - 600, sd.agora - 600))              # 10 min
+    sd.roda("ciclo", env_extra={"SD_USO_INTERNA": "99"})
+    assert p.exists()
+
+
+def test_open_camera_aberto_nao_disputa_o_cartao(sd):
+    sd.ligar()
+    v = sd.arquivo("Music/m.mp3", 30)
+    rc, s = sd.roda("ciclo", env_extra={"SD_CAMERA": "1"})
+    assert "camera aberta" in s and v.exists()
+
+
+def test_regras_novas_deixam_a_interna_quase_vazia(sd):
+    sd.ligar()
+    foto8, foto6 = sd.arquivo("DCIM/Camera/f8.jpg", 8), sd.arquivo("DCIM/Camera/f6.jpg", 6)
+    musica = sd.arquivo("Music/m2.mp3", 2)
+    sd.roda("ciclo")
+    assert not foto8.exists() and foto6.exists() and not musica.exists()
+
+
+
+def test_ciclo_vira_evento_para_as_ias(sd):
+    import json
+    sp = sd.tmp / "spool"
+    sp.mkdir()
+    sd.ligar()
+    sd.arquivo("Music/m.mp3", 30)
+    sd.roda("ciclo", env_extra={"SD_SPOOL": str(sp)})
+    sd.roda("ciclo", env_extra={"SD_SPOOL": str(sp), "SD_CAMERA": "1"})
+    ev = [json.loads(l) for f in sp.glob("*.jsonl") for l in f.read_text().splitlines()]
+    assert ev[0]["nome"] == "sd_gerente" and ev[0]["detalhe"]["acao"] == "levou" and ev[0]["detalhe"]["arquivos"] == 1
+    assert ev[1]["detalhe"] == {"acao": "nao_rodou", "motivo": "camera_aberta", "interna_uso_pct": 50}

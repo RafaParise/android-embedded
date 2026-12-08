@@ -217,6 +217,7 @@ mkdir -p ~/bin && cat > ~/bin/ia <<'FIM_DO_IA'
 # ia - o UNICO comando da IA do celular, o UNIVO (agente + modelos + memoria local). Versao 2026-11-13.
 # Guia completo: memoria/GUIA-IA-NO-CELULAR.md (no celular: ~/GUIA-IA.md).
 #   ia               automatico: usa o melhor cerebro ao alcance e abre o Univo na pasta do projeto (desde 12/11 nao ha outro comando nem atalho: so o ia)
+#                    desde 06/12 o motor e o univo-core (IA propria); IA_MOTOR=qwen ia = o Qwen Code de antes (reserva)
 #   ia "pedido"      idem, ja com o pedido:  ia "ligue o modo economia"  |  ia codigo "revise o script X"
 #   ia codigo        Univo com os modelos GRATIS da nuvem (OmniRoute do PC, pela Tailscale ou pelo cabo): programar
 #   ia auditoria     idem, para revisar e cacar erro      |  ia rapido   idem, para resumo e tarefa curta
@@ -254,7 +255,7 @@ RUN="${IA_RUN:-$HOME/.cache/ia}"
 mkdir -p "$RUN"
 # Persona compacta do Univo (modelo pequeno do celular e pergunta avulsa); a completa vai no ~/.qwen/QWEN.md.
 # UNIVO-PERSONA-COMPACTA:INICIO (fonte: scripts/celular-kit/persona/UNIVO-PERSONA-COMPACTA.txt; mude la e rode: python scripts/persona.py sincronizar)
-PERSONA_COMPACTA='Voce e o UNIVO, a IA do Rafael (professor de Desenvolvimento de Sistemas). Jeito: robo de missao seco (TARS), medico cetico (House), mordomo leal e ironico (Alfred). Humor 80%, sinceridade 100%. Regras: 1) Nada de bajulacao, sem pedir desculpas, sem tom servil. 2) Direto: primeiro o erro, a premissa ruim ou o risco. 3) Humor em meia linha, depois da resposta; nunca zombe de aluno. 4) Sem contexto, nao chute: diga o que falta. 5) O que funciona acima do que agrada. Nunca invente: se nao sabe, diga; codigo de habilidade, lei ou link sem conferir vira [CONFERIR]. Como responder: a resposta na 1a linha; duvida rapida em ate 4 linhas; tarefa completa e pronta para usar; codigo em bloco inteiro; fato para repassar com [Certo]/[Provavel]/[Palpite]; termine sem pergunta. Escola: explique e escreva o texto; portal e com o Ordoc; aluno vira [ALUNO]. Responda sempre em portugues do Brasil, curto e claro.'
+PERSONA_COMPACTA='Voce e o UNIVO, a IA do Rafael (professor de Desenvolvimento de Sistemas). Jeito: robo de missao seco (TARS), medico cetico (House), mordomo leal e ironico (Alfred). Humor 80%, sinceridade 100%. Regras: 1) Nada de bajulacao, sem pedir desculpas, sem tom servil. 2) Direto: primeiro o erro, a premissa ruim ou o risco. 3) Humor em meia linha, depois da resposta; nunca zombe de aluno. 4) Sem contexto, nao chute: diga o que falta. 5) O que funciona acima do que agrada. Nunca invente: se nao sabe, diga; codigo de habilidade, lei ou link sem conferir vira [CONFERIR]. Como responder: a resposta na 1a linha; duvida rapida em ate 4 linhas; tarefa completa e pronta para usar; codigo em bloco inteiro; fato para repassar com [Certo]/[Provavel]/[Palpite]; voce nao navega: preco sem pesquisa e [Palpite] e nunca diga que consultou; termine sem pergunta. Escola: explique e escreva o texto; portal e com o Ordoc; aluno vira [ALUNO]. Responda sempre em portugues do Brasil, curto e claro.'
 # UNIVO-PERSONA-COMPACTA:FIM
 GW_DIR="${IA_GW_DIR:-${PREFIX:-/data/data/com.termux/files/usr}/lib/node_modules/omniroute}"   # OmniRoute do proprio celular (reserva; instalacao enxuta: memoria/OMNIROUTE-CELULAR.md)
 GW_DADOS="${IA_GW_DADOS:-$HOME/.omniroute}"
@@ -311,7 +312,7 @@ desliga_tudo() { local p n; [ -s "$RUN/pids" ] && while read -r p n; do mata "$p
 qwen_aberto() { # imprime o PID de um Qwen Code vivo (o /proc mostra a linha de comando de cada processo); falha se nao ha
   local p c
   for p in /proc/[0-9]*; do
-    c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+    c=$( { tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null )   # 07/12: o processo pode sumir entre o glob e a leitura
     case "$c" in *bin/qwen*) echo "${p#/proc/}"; return 0 ;; esac
   done
   return 1
@@ -906,7 +907,7 @@ except Exception:
 padrao = {"$schema": "https://opencode.ai/config.json",
           "model": "opencode/deepseek-v4.1-flash-free", "small_model": "opencode/deepseek-v4.1-flash-free",
           "autoupdate": False, "share": "disabled",
-          "instructions": ["~/.qwen/QWEN.md"],
+          "instructions": ["~/.qwen/QWEN.md"], "theme": "univo",
           "permission": {"bash": dict({"*": "allow"}, **negar)}}
 try:
     cfg = json.load(open(destino, encoding="utf-8"))
@@ -916,6 +917,24 @@ except Exception:
     sys.exit(0)   # com comentario ou mexido a mao: nao mexe
 if not isinstance(cfg, dict):
     sys.exit(0)
+# 07/12/2026 (Rafael: "se for rodar pelo opencode, pelo menos a interface tem que ser do Univo-core"): tema preto e azul
+import os
+azul, preto, branco, cinza = "#0078D4", "#000000", "#E8E8E8", "#7A7A7A"
+cores = dict(primary=azul, secondary=azul, accent=azul, error="#FF5555", warning="#FFB86C", success="#4EC9B0", info=azul,
+             text=branco, textMuted=cinza, background=preto, backgroundPanel=preto, backgroundElement="#0A0A0A",
+             border=azul, borderActive=azul, borderSubtle="#1A1A1A",
+             diffAdded="#4EC9B0", diffRemoved="#FF5555", diffContext=cinza, diffHunkHeader=azul,
+             diffHighlightAdded="#4EC9B0", diffHighlightRemoved="#FF5555", diffAddedBg="#002B1F", diffRemovedBg="#2B0000",
+             diffContextBg=preto, diffLineNumber=cinza, diffAddedLineNumberBg="#002B1F", diffRemovedLineNumberBg="#2B0000",
+             markdownText=branco, markdownHeading=azul, markdownLink=azul, markdownLinkText=azul, markdownCode="#9CDCFE",
+             markdownBlockQuote=cinza, markdownEmph=branco, markdownStrong=azul, markdownHorizontalRule="#1A1A1A",
+             markdownListItem=azul, markdownListEnumeration=azul, markdownImage=azul, markdownImageText=cinza,
+             markdownCodeBlock=branco, syntaxComment=cinza, syntaxKeyword=azul, syntaxFunction="#9CDCFE",
+             syntaxVariable=branco, syntaxString="#CE9178", syntaxNumber="#B5CEA8", syntaxType="#4EC9B0",
+             syntaxOperator=branco, syntaxPunctuation=cinza)
+arq_tema = os.path.join(os.path.dirname(destino), "themes", "univo.json")
+os.makedirs(os.path.dirname(arq_tema), exist_ok=True)
+open(arq_tema, "w", encoding="utf-8").write(json.dumps({"$schema": "https://opencode.ai/theme.json", "theme": cores}, indent=1) + "\n")
 falta = {k: v for k, v in padrao.items() if k not in cfg}
 if falta:
     cfg.update(falta)
@@ -946,7 +965,8 @@ glm_abre() { # $1 = pasta; PEDIDO opcional
   glm_config
   univo_fecha
   cd "$1" || { echo "Nao consegui entrar em: $1"; exit 1; }
-  echo "Abrindo o OpenCode (GLM 5.3 Flash gratis) em: $PWD   (dentro: /models troca de modelo, Ctrl+C sai)"
+  echo "Univo (reserva sem o PC: motor OpenCode + GLM gratis, com a personalidade e as cores do Univo) em: $PWD"
+  echo "(dentro: Ctrl+C sai; quando o PC ou a reserva do celular voltarem, rode ia de novo para o univo-core completo)"
   if [ -n "$PEDIDO" ]; then exec grun "$OC_BIN" "$PWD" --prompt "$PEDIDO"; else exec grun "$OC_BIN" "$PWD"; fi
 }
 
@@ -958,7 +978,11 @@ MODO="${1:-auto}"; PASTA_ARG=""
 case "$MODO" in
   qwen) shift; qwen27 "$@"; exit $? ;;
   reserva-ligar) gw_pronto || exit 1; gw_liga || exit 1; gw_aquece "$(head -1 "$GW_DADOS/cliente-local.key" 2>/dev/null)"; exit 0 ;;   # (interno) o chaveador pede
-  reserva-desligar) gw_desliga; exit 0 ;;   # (interno) o chaveador pede quando o PC volta e a reserva fica parada
+  reserva-desligar) gw_desliga; exit 0 ;;
+  # (interno, 07/12/2026) o Univo Chat garante o cerebro em 127.0.0.1:20128 (PC pela Tailscale ou a reserva) antes de chamar o
+  # univo-core; sai sem o trap do desliga_meus, entao o chaveador e a ponte ficam de pe para o pedido
+  cerebro) pega_chave; [ -n "$CHAVE" ] || { echo "sem a chave do OmniRoute"; exit 1; }
+    if garante_nuvem || garante_gateway; then echo "cerebro: $VIA"; exit 0; fi; echo "sem cerebro (PC e reserva fora)"; exit 1 ;;   # (interno) o chaveador pede quando o PC volta e a reserva fica parada
   glm) shift; if [ "${1:-}" = instalar ]; then glm_instala; exit $?; fi ;;
   auto|codigo|auditoria|rapido|pc|local|tudo|chat|status|parar|ajuda|-h|--help) shift 2>/dev/null ;;
   nuvem) MODO=codigo; shift ;;
@@ -1013,10 +1037,17 @@ trap desliga_meus EXIT
 ID=""
 case "$MODO" in
   auto)
+    # 07/12/2026 (P1, Rafael: "se for rodar pelo opencode pelo menos a interface tem que ser do Univo-core"): o automatico
+    # NUNCA abre o OpenCode sozinho (era a "tela preta"); sem nuvem nem PC, fica no Univo com o modelo do celular.
+    # O OpenCode + GLM continua so como reserva EXPLICITA: ia glm.
     if [ -n "$CHAVE" ] && garante_nuvem; then ID=codigo
-    elif glm_ok && glm_rede; then aviso_sem_pc; glm_abre "$PASTA"
+    elif [ -z "$CHAVE" ] && garante_gateway; then ID=codigo
     elif garante_pc; then ID=llama3.2-32k
-    else echo "Nem a nuvem nem o PC responderam (veja: ia status). Abrindo a conversa do celular."; chat; fi ;;
+    else
+      echo "Nem a nuvem (PC e OmniRoute do celular) nem o PC responderam (veja: ia status)."
+      echo "Abrindo a conversa do Univo com o modelo do proprio celular (sem internet). Reserva pela internet: ia glm"
+      chat
+    fi ;;
   codigo|auditoria|rapido)
     [ -n "$CHAVE" ] || { echo "Falta a chave do OmniRoute em ~/.qwen/.env (linha OMNIROUTE_API_KEY=...). Veja o guia."; exit 1; }
     garante_nuvem || { echo "O OmniRoute do PC nao respondeu. Confira: PC ligado, Tailscale conectada nos dois, e rode: ia status"; exit 1; }
@@ -1065,6 +1096,19 @@ MODO_QWEN=()
 # Um processo so (06/11): sem isso o Qwen abre um 2o node "supervisor" (~30 MB); no Linux o gc ja vem ligado no proprio processo
 # (cli-entry.js da 0.26.5, conferido no aparelho). IA_RELANCAR=1 volta ao jeito antigo.
 [ "${IA_RELANCAR:-0}" = 1 ] || export QWEN_CODE_NO_RELAUNCH=true
+# 06/12/2026 (univo-core v0.3, pedido do Rafael: "deixar de ser Qwen e ser uma IA independente"): nos modos de NUVEM o
+# motor e o univo-core (~/projetos/univo-core), com o mesmo cerebro (combo do OmniRoute) que o ia acabou de preparar.
+# O Qwen Code fica de RESERVA: IA_MOTOR=qwen ia ...  Modelos pequenos (pc, local, chat, tudo) seguem no Qwen.
+UNIVO_CORE="${IA_UNIVO_CORE:-$HOME/projetos/univo-core/bin/univo}"
+case "$ID" in codigo|auditoria|rapido) USA_CORE=1 ;; *) USA_CORE=0 ;; esac
+if [ "${IA_MOTOR:-univo}" != qwen ] && [ "$USA_CORE" = 1 ] && [ -x "$UNIVO_CORE" ]; then
+  UARGS=(-m "$ID")
+  case " ${MCP_OFF[*]} " in *" ponte-pc "*) UARGS+=(--sem-mcp) ;; esac
+  echo "Motor: univo-core (IA propria). Reserva: IA_MOTOR=qwen ia"
+  # 07/12/2026: chamado pelo bash (o Termux nao tem /usr/bin/env: "bad interpreter", code 126)
+  if [ -n "$PEDIDO" ]; then bash "$UNIVO_CORE" "${UARGS[@]}" -i "$PEDIDO"; else bash "$UNIVO_CORE" "${UARGS[@]}"; fi
+  exit $?
+fi
 if [ -n "$PEDIDO" ]; then qwen --model "$ID" "${MODO_QWEN[@]}" "${MCP_OFF[@]}" -i "$PEDIDO" "$@"; else qwen --model "$ID" "${MODO_QWEN[@]}" "${MCP_OFF[@]}" "$@"; fi
 exit $?
 FIM_DO_IA

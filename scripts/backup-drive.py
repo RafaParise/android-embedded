@@ -62,6 +62,8 @@ FORA_SEMPRE = [  # sem "/" no comeco: vale em qualquer nivel (regra do rclone); 
 if os.name != "nt":  # Linux (30/11/2026): o Android Embeeded mora dentro de ~/Projetos e ja vai como origem propria
     FORA_SEMPRE.append("/Android Embeeded/**")
 JOGOS = ["/Criador De Apps Pedagógicos/arena-console/jogos/**"]  # 149 GB: vao por ultimo, para os projetos nao esperarem por eles
+if os.name != "nt":  # 08/12/2026: no Linux o ARENA mora em ~/Projetos/arena-console; o filtro so com o caminho do
+    JOGOS.append("/arena-console/jogos/**")  # Windows deixava os jogos irem junto com os projetos na 1a passada
 PROIBIDOS_NO_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "dedupe", "cleanup"}
 
 

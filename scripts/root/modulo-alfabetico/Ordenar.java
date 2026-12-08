@@ -104,13 +104,25 @@ public class Ordenar {
             ficam.add(i);
         }
         int porTela = colunas * linhas;
+        // 05/12/2026 (Painel Univo): celula com widget (itemType 4/5) fica ocupada; icone nenhum cai em cima dele
+        // (o Lawnchair apaga um dos dois quando se sobrepoem)
+        Set<Integer> ocupadas = new HashSet<>();
+        try (Cursor c = db.rawQuery("select screen, cellX, cellY, spanX, spanY from favorites where container=-100"
+                + " and itemType in (4,5)", null)) {
+            while (c.moveToNext()) {
+                for (int x = c.getInt(1); x < c.getInt(1) + Math.max(1, c.getInt(3)); x++)
+                    for (int y = c.getInt(2); y < c.getInt(2) + Math.max(1, c.getInt(4)); y++)
+                        ocupadas.add(c.getInt(0) * porTela + y * colunas + x);
+            }
+        }
         StringBuilder sb = new StringBuilder();
         db.beginTransaction();
         try {
             db.execSQL("delete from favorites where itemType=1 and intent like 'com.termux.file:%'");
             for (long id : fora) db.execSQL("delete from favorites where _id=" + id);
+            int k = colunas - 1;  // a 1a linha da 1a tela fica para o Resumo (desde 05/12, o Painel Univo)
             for (int n = 0; n < ficam.size(); n++) {
-                int k = n + colunas;  // a 1a linha da 1a tela fica para o Resumo
+                do k++; while (ocupadas.contains(k));
                 Item i = ficam.get(n);
                 db.execSQL("update favorites set screen=?, cellX=?, cellY=?, spanX=1, spanY=1 where _id=?",
                         new Object[] {k / porTela, k % porTela % colunas, k % porTela / colunas, i.id});
@@ -121,6 +133,7 @@ public class Ordenar {
             db.endTransaction();
             db.close();
         }
-        System.out.println((simular ? "SIMULACAO " : "") + ficam.size() + " icones, " + fora.size() + " fora: " + sb);
+        System.out.println((simular ? "SIMULACAO " : "") + ficam.size() + " icones, " + fora.size() + " fora, " + ocupadas.size()
+                + " celulas de widget: " + sb);
     }
 }

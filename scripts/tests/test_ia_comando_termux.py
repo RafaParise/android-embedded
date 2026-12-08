@@ -564,7 +564,8 @@ def test_auto_cai_para_o_pc_quando_a_nuvem_esta_fora(amb):
 def test_auto_sem_nuvem_e_sem_pc_abre_a_conversa_do_celular_e_nao_o_qwen(amb):
     rc, saida = amb.roda()
     assert rc == 0
-    assert "Nem a nuvem nem o PC responderam" in saida
+    assert "Nem a nuvem (PC e OmniRoute do celular) nem o PC responderam" in saida
+    assert "ia glm" in saida, "diz como chamar a reserva pela internet de proposito"
     assert not amb.chamadas("qwen")
     (chat,) = amb.chamadas("llama-cli")
     assert "qwen.gguf" in chat and "-sys" in chat
@@ -1489,12 +1490,12 @@ def test_glm_nao_mexe_em_configuracao_com_comentario(amb):
     assert cfg.read_text(encoding="utf-8") == texto
 
 
-def test_auto_sem_nuvem_usa_o_glm_antes_do_pc(amb):
+def test_auto_sem_nuvem_nao_abre_o_opencode_sozinho_e_vai_ao_pc(amb):
+    """07/12/2026 (P1): o automatico nunca abre o OpenCode (a "tela preta"); com o PC no ar, usa o PC."""
     poe_opencode(amb)
     amb.no_ar("opencode.ai", f"{PC_IP}:11434")
     rc, saida = amb.roda()
-    assert rc == 0 and "GLM gratis" in saida
-    assert amb.chamadas("grun") and not amb.chamadas("qwen")
+    assert rc == 0 and not amb.chamadas("grun")
 
 
 def test_status_mostra_o_glm_pronto(amb):
@@ -1505,13 +1506,13 @@ def test_status_mostra_o_glm_pronto(amb):
 
 # 03/12/2026: o Rafael tentou o ia as 07:55 com o PC DESLIGADO (06:02-13:16). O auto abriu o OpenCode com uma linha so
 # de aviso; o OpenCode leva ~13 s com a tela parada e nao e o Univo -> "a ia nao funciona de forma alguma".
-def test_auto_sem_pc_explica_o_motivo_e_como_usar_o_glm(amb):
+def test_auto_sem_nuvem_e_sem_pc_fica_no_univo_e_ensina_o_ia_glm(amb):
+    """07/12/2026 (P1): so com a internet do opencode.ai no ar, o automatico fica no Univo (modelo do celular), sem OpenCode."""
     poe_opencode(amb)
     amb.no_ar("opencode.ai")
     rc, saida = amb.roda()
-    assert rc == 0 and amb.chamadas("grun") and not amb.chamadas("qwen")
-    assert "PC fora do alcance" in saida and "OUTRO programa" in saida and "Ctrl+C" in saida
-    assert "rode ia de novo" in saida
+    assert rc == 0 and not amb.chamadas("grun") and not amb.chamadas("qwen")
+    assert amb.chamadas("llama-cli") and "ia glm" in saida
 
 
 def test_sem_copia_do_projeto_usa_a_pasta_kit_e_nao_a_raiz_do_termux(amb):
@@ -1523,3 +1524,11 @@ def test_sem_copia_do_projeto_usa_a_pasta_kit_e_nao_a_raiz_do_termux(amb):
 
 def test_sem_kit_e_sem_projeto_continua_na_pasta_inicial(amb):
     assert _pasta_do_status(amb.roda("status")[1]) == str(amb.home)
+
+
+def test_motor_e_o_univo_core_com_o_qwen_de_reserva():
+    """06/12/2026 (univo-core v0.3): nos modos de nuvem o ia abre o univo-core; IA_MOTOR=qwen volta ao Qwen Code."""
+    t = SCRIPT.read_text(encoding="ascii")
+    i_core, i_qwen = t.index('"$UNIVO_CORE" "${UARGS[@]}"'), t.rindex('qwen --model "$ID"')
+    assert i_core < i_qwen and '"${IA_MOTOR:-univo}" != qwen' in t
+    assert "case \"$ID\" in codigo|auditoria|rapido) USA_CORE=1" in t

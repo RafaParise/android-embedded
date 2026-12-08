@@ -6,6 +6,9 @@
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <queries>
         <package android:name="com.termux" />
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
     <application android:label="@string/nome" android:icon="@drawable/icone" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Black.NoTitleBar">

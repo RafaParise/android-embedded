@@ -3,6 +3,7 @@
 # (03/12/2026, pedido dele: "um processo via konsole para eu colar a chave e levar para o celular"). Alternativa ao
 # omniroute-celular.ps1 -Ativar (que vigia a area de transferencia).
 #   bash scripts/omniroute-celular/colar-chaves.sh            pede NVIDIA, Gemini e OpenRouter (Enter vazio pula um)
+#   bash scripts/omniroute-celular/colar-chaves.sh groq cohere huggingface nous-research   os que faltam desde 07/12
 #   bash scripts/omniroute-celular/colar-chaves.sh gemini     so os provedores dados
 # A chave: nao aparece na tela (read -s), nao vai ao historico, a arquivo do PC nem a argumento de comando; segue pela ENTRADA
 # PADRAO do ssh ate o omni-local do Termux, que a guarda so no banco do OmniRoute do celular (~/.omniroute, modo 700).
@@ -13,9 +14,12 @@ SERIAL="${ANDROID_SERIAL:-10.0.10.50:5555}"
 PATH="$PATH:$HOME/Projetos/ferramentas"
 
 declare -A NOME=([nvidia]="NVIDIA (build.nvidia.com, comeca com nvapi-)" [gemini]="Google AI Studio (comeca com AIza ou AQ.)"
-                 [openrouter]="OpenRouter (comeca com sk-or-)")
+                 [openrouter]="OpenRouter (comeca com sk-or-)" [groq]="Groq (console.groq.com, comeca com gsk_)"
+                 [cohere]="Cohere (dashboard.cohere.com, chave Trial)" [huggingface]="Hugging Face (huggingface.co/settings/tokens, comeca com hf_)"
+                 [nous-research]="Nous Research (portal.nousresearch.com)")
 declare -A FORMATO=([nvidia]='^nvapi-[A-Za-z0-9_-]{20,}$' [gemini]='^(AIza[0-9A-Za-z_-]{30,}|AQ\.[A-Za-z0-9_-]{20,})$'
-                    [openrouter]='^sk-or-[A-Za-z0-9_-]{20,}$')
+                    [openrouter]='^sk-or-[A-Za-z0-9_-]{20,}$' [groq]='^gsk_[A-Za-z0-9]{20,}$' [cohere]='^[A-Za-z0-9]{30,}$'
+                    [huggingface]='^hf_[A-Za-z0-9]{20,}$' [nous-research]='^[A-Za-z0-9_.-]{20,}$')
 provs=("$@"); [ ${#provs[@]} -gt 0 ] || provs=(nvidia gemini openrouter)
 for p in "${provs[@]}"; do [ -n "${FORMATO[$p]:-}" ] || { echo "provedor desconhecido: $p"; exit 2; }; done
 

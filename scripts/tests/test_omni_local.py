@@ -286,8 +286,13 @@ def test_mensagem_de_prefixo_do_gemini_cita_os_dois_formatos(amb):
 
 
 def test_provedor_desconhecido_e_recusado(amb):
-    rc, saida = amb.roda("provedor", "groq", entrada=CHAVE_NVIDIA + "\n")
+    rc, saida = amb.roda("provedor", "mistral", entrada=CHAVE_NVIDIA + "\n")
     assert rc == 2 and "Provedor desconhecido" in saida and not amb.requisicoes()
+
+
+def test_groq_exige_o_prefixo_dele(amb):  # 07/12/2026: groq entrou na lista; chave de outro provedor nao passa
+    rc, saida = amb.roda("provedor", "groq", entrada=CHAVE_NVIDIA + "\n")
+    assert rc == 2 and "gsk_" in saida and not amb.requisicoes()
 
 
 def test_provedor_com_o_servidor_desligado_manda_rodar_ligar(amb):

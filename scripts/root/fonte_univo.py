@@ -27,13 +27,18 @@ EXTRAS["º"] = EXTRAS["°"] | {(0, 5), (1, 5), (2, 5), (3, 5)}
 EXTRAS["ª"] = {(1, 0), (2, 0), (3, 1), (1, 2), (2, 2), (3, 2), (0, 2), (1, 3), (2, 3), (3, 3), (0, 5), (1, 5), (2, 5), (3, 5)}
 
 
+# 07/12/2026 (Rafael: "no navegador maiusculas e minusculas ficam iguais"): c, e, o, s minusculas com 4 colunas (as
+# maiusculas tem 5): no tamanho do navegador elas pareciam a maiuscula encolhida.
+ESTREITAS = {"c": "3844442800", "e": "3854541800", "o": "3844443800", "s": "4854542400"}
+
+
 def pontos(ch):
     """Celulas acesas {(coluna, linha)}; linha 0 = topo da maiuscula, 6 = linha de base, 7 e 8 = descida, negativas = acento."""
     if ch in EXTRAS:
         return set(EXTRAS[ch])
     ch = IGUAIS.get(ch, ch)
     if 32 <= ord(ch) < 127:
-        h = TAB[ord(ch) - 32]
+        h = ESTREITAS.get(ch, TAB[ord(ch) - 32])
         return {(x, y) for x in range(5) for y in range(8) if int(h[2 * x:2 * x + 2], 16) >> y & 1}
     partes = unicodedata.normalize("NFD", ch)
     if len(partes) != 2 or partes[1] not in ACENTO or ord(partes[0]) > 126:
@@ -41,7 +46,9 @@ def pontos(ch):
     base = pontos(partes[0])
     sobe = 0
     if partes[1] != "̧":
-        sobe = 3 if partes[0].isupper() else 0
+        # 07/12/2026 (Rafael: "o í parece um 1 com um risco"): UMA linha de folga entre o acento e a letra (minúscula
+        # sobe 1: o acento fica nas linhas -1 e 0 e a letra comeca na 2; maiuscula sobe 3, acima da linha 0)
+        sobe = 3 if partes[0].isupper() else 1
         if partes[0] == "i":
             base = {(x, y) for x, y in base if y >= 2}
     return base | {(x, y - sobe) for x, y in ACENTO[partes[1]]}

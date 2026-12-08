@@ -24,7 +24,8 @@ import unicodedata
 from pathlib import Path
 
 PKG = "app.lawnchair"
-BANCO = f"/data/data/{PKG}/databases/launcher_5_4_4.db"
+BANCO = f"/data/data/{PKG}/databases/launcher_5_4_4.db"  # trocado pelo mais novo em main() (o nome muda com a grade)
+MODULO_ORDENAR = "/data/adb/modules/a12-alfabetico/ordenar.sh"  # ordena desviando dos widgets e da barra de baixo
 TMP = "/data/local/tmp/lawnchair-alfa.db"
 RAIZ = Path(__file__).resolve().parents[2]
 PRIMEIRO = "Univo-Core"
@@ -138,6 +139,13 @@ def ativos_no_aparelho():
     return {l.split(":", 1)[1].strip() for l in texto.splitlines() if l.startswith("package:")}
 
 
+def banco_atual():
+    """06/12/2026: o banco vira launcher_5_4_6.db quando a grade/dock muda; pega o mais novo, como o ordenar.sh."""
+    s = su(f"ls -t /data/data/{PKG}/databases/").split()
+    nomes = [n for n in s if re.fullmatch(r"launcher_[\d_]+\.db", n)]
+    return f"/data/data/{PKG}/databases/{nomes[0]}" if nomes else BANCO
+
+
 def puxar(destino):
     su(f"am force-stop {PKG}; cp {BANCO} {TMP}; chmod 644 {TMP}")
     adb("pull", TMP, str(destino))
@@ -161,7 +169,13 @@ def main():
     ap.add_argument("--restaurar")
     ap.add_argument("--incluir-de")
     ap.add_argument("--incluir-faltando", action="store_true")
+    ap.add_argument("--exceto", default="", help="pacotes (virgula) que o --incluir-faltando NAO poe na tela")
+    ap.add_argument("--so-incluir", action="store_true",
+                    help="com --incluir-faltando: so insere os que faltam e deixa a ordem para o modulo a12-alfabetico "
+                         "(que desvia dos widgets e da barra de baixo)")
     a = ap.parse_args()
+    global BANCO
+    BANCO = banco_atual()
     if a.restaurar:
         devolver(Path(a.restaurar))
         print("banco devolvido:", a.restaurar)
@@ -181,7 +195,22 @@ def main():
     limpar_univo(db)
     ativos = ativos_no_aparelho()
     if a.incluir_faltando:
-        incluir_faltando(db, ativos)
+        exceto = {p.strip() for p in a.exceto.split(",") if p.strip()}
+        incluir_faltando(db, ativos - exceto)
+    if a.so_incluir:
+        db.commit()
+        db.close()
+        if not a.aplicar:
+            print("SIMULACAO: nada gravado (use --aplicar).")
+            trabalho.unlink()
+            return
+        devolver(trabalho)
+        print(su(f"sh {MODULO_ORDENAR}; tail -1 /data/adb/a12-alfabetico.log").strip()[-300:])
+        # 06/12: o devolver() reabre a tela inicial e ela fica com a ordem velha na memoria enquanto o modulo grava;
+        # reiniciar de novo faz o Lawnchair ler o banco ja ordenado (visto no A12: banco certo, tela velha)
+        adb("shell", f"am force-stop {PKG}; am start -a android.intent.action.MAIN -c android.intent.category.HOME")
+        print("copia de antes:", copia, "| desfazer: --restaurar", copia)
+        return
     linhas = db.execute("select _id, title, intent from favorites where container=-100 and itemType in (0,1,6)").fetchall()
     pos, fora = organizar(linhas, a.colunas, a.linhas, ativos)
     nomes = {i: t for i, t, _ in linhas}

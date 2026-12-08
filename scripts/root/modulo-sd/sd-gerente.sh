@@ -7,8 +7,13 @@
 #   sd-gerente.sh simular    uma passada SO anotando, qualquer que seja o modo
 #   sd-gerente.sh estado     modo, cartao, uso da interna e do cartao, ultimo ciclo
 #   sd-gerente.sh desfazer [AAAA-MM-DD]   traz de volta (pelo diario) o que foi levado desde a data (padrao: tudo)
-#   sd-gerente.sh laco       o que o service.sh roda: espera o boot assentar, um ciclo e depois a cada 6 h
+#   sd-gerente.sh laco       o que o service.sh roda: espera o boot assentar, um ciclo e depois de hora em hora
 # Variaveis (testes): SD_INTERNA SD_CARTAO SD_DADOS SD_CACHE SD_BATERIA SD_AGORA SD_USO_INTERNA SD_USO_CARTAO SD_TELA_APAGADA
+#   SD_OCIOSO_MIN (minutos sem toque) SD_CAMERA (1 = Open Camera aberto)
+# 06/12/2026 (Rafael: "interna sempre vazia ou quase, tudo no cartao"): a tela fica SEMPRE acesa no cabo (stay_on 7) e o
+# gerente nunca rodava ("tela acesa"), e 18 GB de dashcam lotaram a interna. Agora: tela apagada OU 15 min sem toque;
+# interna >= 85% = emergencia (roda fora da tomada com bateria >= 30%, leva tudo que nao mudou nos ultimos 30 min);
+# nunca com o Open Camera aberto; idades menores; de hora em hora.
 # Desfazer o modulo: Magisk > Modulos > a12-sd > remover (os arquivos no cartao continuam la, comuns).
 
 INTERNA=${SD_INTERNA:-/storage/emulated/0}
@@ -28,6 +33,14 @@ anota() {
   echo "$(data_txt) $*" >> "$LOG"
 }
 modo() { m=$(cat "$DADOS/modo" 2>/dev/null); [ "$m" = ligado ] && echo ligado || echo simular; }
+tel() { # 06/12/2026 (telemetria maxima): evento no spool que o univo-tel do PC le pelo adb (pasta do shell; so numeros e
+  # palavras fixas). $1 nome, $2 detalhe JSON raso. Arquivo novo fica do shell (2000), senao o leitor nao abre.
+  _d=${SD_SPOOL:-/data/local/tmp/univo-tel/spool}; [ -d "$_d" ] || return 0
+  _f="$_d/$(date +%Y%m%d).jsonl"; _n=0; [ -e "$_f" ] || _n=1
+  printf '{"ts":%s,"tipo":"evento","dispositivo":"a12","nome":"%s","detalhe":%s}\n' "$(date +%s)" "$1" "$2" >> "$_f" 2>/dev/null
+  [ "$_n" = 1 ] && { chown 2000:2000 "$_f"; chmod 600 "$_f"; } 2>/dev/null
+  return 0
+}
 
 cartao() { # /storage/XXXX-XXXX do primeiro cartao portatil montado (ou SD_CARTAO)
   [ -n "${SD_CARTAO:-}" ] && { echo "$SD_CARTAO"; return; }
@@ -42,6 +55,16 @@ uso_cartao() { [ -n "${SD_USO_CARTAO:-}" ] && echo "$SD_USO_CARTAO" || uso "$1";
 
 carregando() { s=$(cat "$BAT/status" 2>/dev/null); [ "$s" = Charging ] || [ "$s" = Full ]; }
 temperatura() { t=$(cat "$BAT/temp" 2>/dev/null || echo 0); echo $((t / 10)); }
+nivel() { n=$(cat "$BAT/capacity" 2>/dev/null); case "$n" in ''|*[!0-9]*) echo 0 ;; *) echo "$n" ;; esac; }
+ocioso_min() { # minutos desde o ultimo toque (mLastUserActivityTime e uptime em ms desde o boot)
+  [ -n "${SD_OCIOSO_MIN:-}" ] && { echo "$SD_OCIOSO_MIN"; return; }
+  u=$(dumpsys power 2>/dev/null | grep -o 'mLastUserActivityTime[^=]*=[0-9]*' | head -1 | sed 's/.*=//')
+  up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+  case "$u$up" in ''|*[!0-9]*) echo 0; return ;; esac
+  echo $(( (up - u / 1000) / 60 ))
+}
+camera_aberta() { [ -n "${SD_CAMERA:-}" ] && { [ "$SD_CAMERA" = 1 ]; return; }; pidof net.sourceforge.opencamera >/dev/null 2>&1; }
+emergencia() { [ "$(uso_interna)" -ge "${SD_EMERGENCIA:-85}" ]; }
 tela_apagada() {
   [ -n "${SD_TELA_APAGADA:-}" ] && { [ "$SD_TELA_APAGADA" = 1 ]; return; }
   dumpsys power 2>/dev/null | grep -q 'mWakefulness=Asleep\|mWakefulness=Dozing'
@@ -52,9 +75,14 @@ pode_rodar() { # motivo de NAO rodar (vazio = pode)
   [ -n "$c" ] && [ -d "$c" ] || { echo "cartao nao montado"; return; }
   t="$c/.sd-gerente-teste"
   { echo ok > "$t" && rm -f "$t"; } 2>/dev/null || { echo "cartao sem gravacao"; return; }
-  carregando || { echo "nao esta carregando"; return; }
+  camera_aberta && { echo "camera aberta (dashcam usa o cartao)"; return; }
   [ "$(temperatura)" -lt 40 ] || { echo "bateria quente ($(temperatura) C)"; return; }
-  tela_apagada || { echo "tela acesa (em uso)"; return; }
+  if emergencia; then   # interna quase cheia: o Android fecha apps e recusa instalar; vale mais que poupar bateria
+    carregando || [ "$(nivel)" -ge 30 ] || { echo "nao esta carregando (interna cheia, mas bateria $(nivel)%)"; return; }
+  else
+    carregando || { echo "nao esta carregando"; return; }
+    tela_apagada || [ "$(ocioso_min)" -ge "${SD_PARADO_MIN:-15}" ] || { echo "tela acesa e em uso (toque ha $(ocioso_min) min)"; return; }
+  fi
   [ "$(uso_cartao "$c")" -lt 95 ] || { echo "cartao acima de 95%"; return; }
 }
 
@@ -62,12 +90,15 @@ regras() { # pasta_interna|pasta_cartao|idade_dias[|tamanho_minimo_KB]  (arquivo
   # 03/12/2026: o cartao NAO e criptografado (a interna e): documento pessoal e gravacao ficam na interna; Download so o que
   # passa de 50 MB; Pictures/ tem arquivos do projeto (papel de parede, fundo do Termux, icones): so Pictures/WhatsApp vai.
   if [ -s "$DADOS/regras.conf" ]; then grep -v '^[[:space:]]*#' "$DADOS/regras.conf" | grep '|'; return; fi
-  printf '%s\n' "DCIM/OpenCamera|Dashcam|1" "DCIM/Camera|DCIM/Camera|30" "DCIM/Screenshots|DCIM/Screenshots|30" \
-    "Movies|Movies|7" "Music|Music|7" "Pictures/WhatsApp|Pictures/WhatsApp|30" "Download|Download|14|51200"
+  # 06/12: idades menores (interna quase vazia) e Pictures/Univo (imagens que o app do Univo salva)
+  printf '%s\n' "DCIM/OpenCamera|Dashcam|1" "DCIM/Camera|DCIM/Camera|7" "DCIM/Screenshots|DCIM/Screenshots|7" \
+    "Movies|Movies|1" "Music|Music|1" "Pictures/WhatsApp|Pictures/WhatsApp|7" "Pictures/Univo|Pictures/Univo|7" \
+    "Download|Download|3|51200"
 }
-idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo
+idade_ajustada() { # $1 = idade da regra; interna cheia = leva mais cedo (06/12: nunca MAIS tarde que a regra; antes, a 85%
+  # a dashcam de 1 dia virava 3)
   u=$(uso_interna)
-  if [ "$u" -ge 85 ]; then echo 3
+  if [ "$u" -ge "${SD_EMERGENCIA:-85}" ]; then echo 0
   elif [ "$u" -ge 70 ]; then echo $(( ($1 + 1) / 2 ))
   else echo "$1"; fi
 }
@@ -149,14 +180,17 @@ passada() { # $1 = 1 leva de verdade | 0 so anota
     while IFS= read -r o; do
       case "$o" in */.*) continue ;; esac   # pasta escondida (.thumbnails, .trashed...)
       m=$(stat -c %Y "$o" 2>/dev/null) || continue
-      nm=$(data_do_nome "${o##*/}"); [ -n "$nm" ] && [ "$nm" -lt "$m" ] && m=$nm   # a mais antiga das duas datas
+      nm=$(data_do_nome "${o##*/}")
+      # mexido ha pouco (gravando, baixando) fica; o nome com data de dia anterior vence (restauracao zerou as datas)
+      [ -z "$nm" ] && [ "$m" -gt $((agora_s - ${SD_FRESCO_MIN:-30} * 60)) ] && continue
+      [ -n "$nm" ] && [ "$nm" -lt "$m" ] && m=$nm   # a mais antiga das duas datas
       [ "$m" -le "$limite" ] || continue
       [ "$n" -lt "$MAX_ARQ" ] && [ "$b" -lt "$MAX_KB" ] || break 2
       s=$(stat -c %s "$o"); k=$(echo "$s" | awk '{printf "%d", ($1 + 1023) / 1024}')
       [ -n "$minkb" ] && [ "$k" -lt "$minkb" ] && continue
       rel=${o#"$INTERNA/$de"}; d="$c/$para$rel"
       if [ "$real" = 1 ]; then
-        carregando || { anota "parou no meio: tirou da carga"; break 2; }
+        carregando || { emergencia && [ "$(nivel)" -ge 30 ]; } || { anota "parou no meio: tirou da carga"; break 2; }
         if leva "$o" "$d"; then n=$((n + 1)); b=$((b + k)); else f=$((f + 1)); fi
       else
         echo "levaria: $o -> $d ($s bytes, regra $de: $id dias)" >> "$DADOS/simulacao"; n=$((n + 1)); b=$((b + k))
@@ -179,9 +213,11 @@ ciclo() { # $1 = forca simular (1)
   else
     motivo=$(pode_rodar)
     if [ -n "$motivo" ]; then r="$(data_txt) nao rodou: $motivo"
+      tel sd_gerente "{\"acao\":\"nao_rodou\",\"motivo\":\"$(echo "$motivo" | sed 's/ (.*//' | tr ' ' '_' | tr -cd 'a-z0-9_' | cut -c1-40)\",\"interna_uso_pct\":$(uso_interna)}"
     else
       # shellcheck disable=SC2046
-      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1024 )) MB para o cartao; ficaram $3 (ver log)"; fi
+      set -- $(passada 1); r="$(data_txt) levou $1 arquivo(s), $(( $2 / 1024 )) MB para o cartao; ficaram $3 (ver log)"
+      tel sd_gerente "{\"acao\":\"levou\",\"arquivos\":$1,\"mb\":$(( $2 / 1024 )),\"ficaram\":$3,\"interna_uso_pct\":$(uso_interna)}"; fi
   fi
   echo "$r" > "$DADOS/ultimo"; anota "${r#* * }"; echo "$r"
   rmdir "$DADOS/trava" 2>/dev/null; trap - EXIT INT TERM
@@ -227,6 +263,6 @@ case "${1:-estado}" in
   laco)
     until [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ]; do sleep 10; done
     sleep "${SD_ESPERA_BOOT:-600}"
-    while true; do ciclo 0 >/dev/null 2>&1; sleep "${SD_INTERVALO:-21600}"; done ;;
+    while true; do ciclo 0 >/dev/null 2>&1; sleep "${SD_INTERVALO:-3600}"; done ;;
   *) sed -n '2,13p' "$0"; exit 2 ;;
 esac

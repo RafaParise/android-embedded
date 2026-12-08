@@ -26,6 +26,7 @@ button:active, label.botao:active { background: var(--azul); }
 .univo { border-color: var(--azul); margin-right: 6%; }
 .quem { color: var(--azul); font-size: 14px; display: block; margin-bottom: 4px; }
 .rafael .quem { color: var(--cinza); }
+.ouvir { float: right; font-size: 12px; padding: 0 6px; border-width: 1px; margin-left: 8px; }
 pre { background: #0a0a0a; border: 1px solid var(--azul); padding: 6px; overflow-x: auto; white-space: pre; }
 .anexo { display: block; margin-top: 6px; color: var(--azul); }
 .anexo img, .anexo video { max-width: 100%; max-height: 260px; image-rendering: pixelated; border: 1px solid var(--azul); }
@@ -88,6 +89,20 @@ async function api(caminho, corpo) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || ("HTTP " + r.status));
   return r.json();
 }
+// 05/12/2026: SALVAR grava a imagem/video na Galeria do celular (pasta Univo), pela ponte do app.
+function botaoSalvar(a, url) {
+  const b = document.createElement("button");
+  b.className = "ouvir";
+  b.textContent = "SALVAR";
+  b.onclick = async () => {
+    b.textContent = "...";
+    const blob = await (await fetch(url)).blob();
+    const b64 = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(",")[1]); f.readAsDataURL(blob); });
+    const r = UnivoApp.salvar(a.nome, a.tipo, b64);
+    b.textContent = r === "ok" ? "SALVO NA GALERIA" : "ERRO: " + r;
+  };
+  return b;
+}
 async function anexoVisivel(mid, a) {
   const el = document.createElement("span");
   el.className = "anexo";
@@ -102,15 +117,44 @@ async function anexoVisivel(mid, a) {
       if (tag !== "img") m.controls = true;
       el.textContent = "";
       el.appendChild(m);
+      if (tag !== "audio" && window.UnivoApp && UnivoApp.salvar) el.appendChild(botaoSalvar(a, url));
     } catch (e) { /* fica o nome */ }
   }
   return el;
+}
+// Voz (05/12/2026, fase 2 do app): OUVIR le a resposta pelo motor de voz do proprio celular (TextToSpeech do Android,
+// em pt-BR, sem internet nova); PARAR cala. No navegador do PC usa o speechSynthesis, se houver.
+function podeFalar() { return !!((window.UnivoApp && UnivoApp.falar) || window.speechSynthesis); }
+function paraFalar(t) {
+  return t.replace(/```[\s\S]*?```/g, " (bloco de código) ").replace(/[*_#`>|]/g, " ")
+          .replace(/\[(ALUNO|TURMA)\]/g, "o aluno").replace(/https?:\/\/\S+/g, " link ").replace(/\s+/g, " ").trim();
+}
+let falando = null;
+window.vozAcabou = () => { if (falando) falando.textContent = "OUVIR"; falando = null; };
+function botaoOuvir(texto) {
+  const b = document.createElement("button");
+  b.className = "ouvir";
+  b.textContent = "OUVIR";
+  b.onclick = () => {
+    const parar = falando === b;
+    if (window.UnivoApp && UnivoApp.calar) UnivoApp.calar(); else if (window.speechSynthesis) speechSynthesis.cancel();
+    if (falando) falando.textContent = "OUVIR";
+    falando = null;
+    if (parar) return;
+    const t = paraFalar(texto);
+    if (window.UnivoApp && UnivoApp.falar) UnivoApp.falar(t);
+    else { const u = new SpeechSynthesisUtterance(t); u.lang = "pt-BR"; u.onend = () => { b.textContent = "OUVIR"; falando = null; }; speechSynthesis.speak(u); }
+    b.textContent = "PARAR";
+    falando = b;
+  };
+  return b;
 }
 async function mostrar(m) {
   const d = document.createElement("div");
   d.className = "msg " + (m.papel === "univo" ? "univo" : "rafael");
   const quem = m.papel === "univo" ? "Univo" + (m.cerebro ? " (" + m.cerebro + ")" : "") : "Rafael";
   d.innerHTML = '<span class="quem">' + esc(quem) + "</span>" + formatar(m.texto || "");
+  if (m.papel === "univo" && m.texto && podeFalar()) d.prepend(botaoOuvir(m.texto));
   for (const a of m.anexos || []) d.appendChild(await anexoVisivel(m.id, a));
   $("conversa").appendChild(d);
   $("conversa").scrollTop = $("conversa").scrollHeight;
@@ -194,7 +238,7 @@ async function enviar() {
     if (!r) throw new Error("a conexao com o servidor caiu no meio da resposta");
     p.remove();
     atual = r.conversa;
-    await mostrar({ id: r.resposta.id, papel: "univo", texto: r.resposta.texto, cerebro: r.resposta.cerebro });
+    await mostrar({ id: r.resposta.id, papel: "univo", texto: r.resposta.texto, cerebro: r.resposta.cerebro, anexos: r.resposta.anexos || [] });
   } catch (e) {
     await mostrar({ papel: "univo", texto: "Erro: " + e.message });
   } finally {

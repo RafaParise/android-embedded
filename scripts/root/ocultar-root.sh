@@ -10,7 +10,8 @@ br.gov.sp.educacao.saladofuturo br.gov.sp.educacao.saladofuturo.professores br.g
 br.gov.sp.prodesp.sousp br.gov.sp.prodesp.pptdigital br.jus.tse.eleitoral.etitulo br.gov.caixa.tem
 br.com.bradesco.next com.santander.app com.mercadopago.wallet com.primety.sodexomobile com.raizen.acelera
 com.whatsapp com.whatsapp.w4b com.azure.authenticator com.google.android.apps.walletnfcrel
-com.microsoft.teams com.microsoft.office.outlook com.microsoft.office.word com.ordoc.app br.com.vivo com.instagram.android"
+com.microsoft.teams com.microsoft.office.outlook com.microsoft.office.word com.ordoc.app br.com.vivo com.instagram.android
+com.elektro.elektrofacil br.com.sabesp.android.sabespmobile"
 modo="${1:-simular}"
 raiz() { adb shell "su -c '$1'" | tr -d '\r'; }
 cfg() { raiz "magisk --sqlite \"REPLACE INTO settings (key,value) VALUES(\\\"$1\\\",$2)\"" >/dev/null; }

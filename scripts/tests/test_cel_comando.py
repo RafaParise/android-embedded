@@ -21,6 +21,10 @@ case "$1" in
         *"#VG-TAM"*) [ -f "$FALSO_DIR/tam" ] || exit 0
                      n=$(cat "$FALSO_DIR/tam"); [ -f "$FALSO_DIR/gravando" ] && n=$((n + 5000)); echo $n > "$FALSO_DIR/tam"; echo $n ;;
         *"#VG-ULTIMO"*) echo /storage/1A2B-3C4D/Dashcam/VID_20261106_220000.mp4 ;;
+        *"#ESPACO"*) echo "DATA /dev/block/mmcblk0p49 52428800 52000000 428800 99% /system/usr/keychars/Generic.kcm"; echo "SD /dev/fuse 500000000 380000000 120000000 76% /storage/1A2B-3C4D"
+                     echo "VIDS 2 18000000" ;;
+        *"#VG-INTERNO"*) [ -f "$FALSO_DIR/interno" ] || exit 0
+                         n=$(cat "$FALSO_DIR/interno"); [ -f "$FALSO_DIR/gravando_interno" ] && n=$((n + 5000)); echo $n > "$FALSO_DIR/interno"; echo $n ;;
         *"#VG-CONTA"*) cat "$FALSO_DIR/videos" 2>/dev/null || echo 0 ;;
         *"#VG-TAREFA"*) [ -f "$FALSO_DIR/camera_aberta" ] && echo "  * Task{e23d648 #554 type=standard A=10979:net.sourceforge.opencamera U=0 visible=true mode=freeform}" ;;
         *"#VG-GIRO"*) echo "    SurfaceOrientation: 1" ;;
@@ -34,7 +38,9 @@ case "$1" in
         *"windowingMode 5 -n net.sourceforge.opencamera"*) [ -f "$FALSO_DIR/oc_falha" ] || touch "$FALSO_DIR/camera_aberta" ;;
         *"am force-stop net.sourceforge.opencamera"*) rm -f "$FALSO_DIR/camera_aberta" "$FALSO_DIR/gravando" ;;
         *"input keyevent 24"*)
-          if [ -f "$FALSO_DIR/camera_aberta" ] && [ ! -f "$FALSO_DIR/oc_nao_grava" ]; then
+          if [ -f "$FALSO_DIR/camera_aberta" ] && [ -f "$FALSO_DIR/interno" ]; then
+            if [ -f "$FALSO_DIR/gravando_interno" ]; then rm -f "$FALSO_DIR/gravando_interno"; else touch "$FALSO_DIR/gravando_interno"; fi
+          elif [ -f "$FALSO_DIR/camera_aberta" ] && [ ! -f "$FALSO_DIR/oc_nao_grava" ]; then
             if [ -f "$FALSO_DIR/gravando" ]; then rm -f "$FALSO_DIR/gravando"
             else touch "$FALSO_DIR/gravando"; [ -f "$FALSO_DIR/tam" ] || echo 0 > "$FALSO_DIR/tam"; echo $(( $(cat "$FALSO_DIR/videos" 2>/dev/null || echo 0) + 1 )) > "$FALSO_DIR/videos"; fi
           fi
@@ -45,11 +51,16 @@ case "$1" in
         *"pm list packages"*) printf 'package:com.exemplo.um\npackage:com.samsung.android.smartmirroring\n' ;;
         *"settings list"*) echo "bluetooth_on=1" ;;
         *"settings get global mobile_data"*) [ -f "$FALSO_DIR/sem_dados" ] && echo 0 || echo 1 ;;
+        *"#BAT-ECO"*) case "$*" in *"set-mode 1"*) echo 1 > "$FALSO_DIR/low_power" ;; *"set-mode 0"*) echo 0 > "$FALSO_DIR/low_power" ;; esac
+                      cat "$FALSO_DIR/low_power" 2>/dev/null || echo 0 ;;
         *"settings get global wifi_on"*) [ -f "$FALSO_DIR/sem_wifi" ] && echo 0 || echo 1 ;;
         *"df /data"*) echo "/dev/x 100 50 1000 5% /data" ;;
         *"pgrep -f"*) exit 0 ;;
         *"historico.log"*) case "$*" in *awk*) awk -F'\t' '$3 != "0"' "$FALSO_DIR/historico.log" 2>/dev/null ;; *) cat "$FALSO_DIR/historico.log" 2>/dev/null ;; esac ;;
         *"/sys/class/net/eth0"*) [ -f "$FALSO_DIR/sem_eth0" ] && echo 0 || echo 1 ;;
+        *"ip -4 -o addr show eth0"*) [ -f "$FALSO_DIR/sem_eth0" ] || echo '52: eth0    inet 10.0.10.50/24 brd 10.0.10.255 scope global' ;;
+        *"ls /sys/class/net/"*) printf 'wlan0\n'; [ -f "$FALSO_DIR/sem_eth0" ] || printf 'eth0\n' ;;
+        *"dumpsys connectivity"*) [ -f "$FALSO_DIR/cabo_sem_internet" ] || echo '  NetworkAgentInfo{ ni{Ethernet CONNECTED extra: x} Score(Policies : EVER_VALIDATED&IS_VALIDATED)' ;;
         *"uiautomator dump"*) cat "$FALSO_DIR/tela.xml" 2>/dev/null ;;
         *"isKeyguardShowing"*) [ -f "$FALSO_DIR/bloqueado" ] && echo "isKeyguardShowing=true" ;;
         *"[T]ela escuro"*) [ -f "$FALSO_DIR/escura" ] && echo 4321 ;;
@@ -557,6 +568,16 @@ def test_viagem_que_nao_comecou_explica_e_nao_vigia(viagem):
     assert viagem.cel.registro().count("SHELL input keyevent 24") == 2   # uma tentativa a mais, nunca um vai e volta
 
 
+def test_viagem_gravando_na_memoria_interna_para_e_ensina_a_pasta(viagem):
+    # 03 e 04/12/2026: depois do desbloqueio o Open Camera gravou 18 GB em DCIM/OpenCamera e lotou a memoria interna
+    (viagem.cel.dir / "interno").write_text("1000")
+    rc, s = viagem.roda("viagem", "iniciar")
+    assert rc == 1 and "MEMORIA INTERNA" in s and "Dashcam" in s, s
+    assert not (viagem.cel.dir / "gravando_interno").exists()          # parou: nao enche o celular
+    assert not (viagem.vg / "ligada").exists()
+    assert viagem.cel.registro().count("SHELL input keyevent 24") == 2
+
+
 def test_viagem_sem_pasta_no_cartao(viagem):
     (viagem.cel.dir / "sem_pasta").write_text("")
     rc, s = viagem.roda("viagem", "iniciar")
@@ -718,13 +739,21 @@ FRASES = [
     ("liga o bluetooth", "cel bluetooth ligar"),
     ("apaga a tela", "cel tela apagar"),
     ("a internet caiu", "cel internet reiniciar"),
-    ("como está a bateria", "cel status"),
+    ("como está a bateria", "cel bateria status"),
     ("ativa o modo jogo", "cel jogo ligar"),
     ("vou jogar agora", "cel jogo ligar"),
     ("vou gravar jogando", "cel jogo ligar"),
     ("desliga o modo jogo", "cel jogo desligar"),
     ("terminei de jogar", "cel jogo desligar"),
     ("o modo jogo está ligado?", "cel jogo status"),
+    ("liga o cabo", "cel cabo ligar"),
+    ("usa a internet pelo cabo", "cel cabo ligar"),
+    ("desliga o cabo de rede", "cel cabo desligar"),
+    ("o cabo ethernet está funcionando?", "cel cabo status"),
+    ("o celular está cheio", "cel espaco"),
+    ("sem espaço no celular", "cel espaco"),
+    ("quanto de armazenamento livre?", "cel espaco"),
+    ("libera a memória", "cel otimizar"),   # memoria = RAM (continua igual)
 ]
 
 
@@ -1039,14 +1068,16 @@ def test_vias_monta_a_matriz_sem_tocar_a_rede(cel):
     assert "20130=ok/fechada/fechada" in log and log.count("\n") == 1
 
 
-# 03/12/2026 (auditoria): pelo `cel sh` o Univo (yolo, no Termux) chegava a root: adb local -> shell (uid 2000) -> su do
-# Magisk liberado para o shell. Regra do Rafael (CLAUDE.md): root so o Claude local. O cel sh recusa antes de chamar o adb.
+# 03/12/2026 (auditoria) o cel sh recusava root; 06/12/2026 (pedido do Rafael: o Univo faz tudo sem depender do Claude) ele
+# AVISA que o Magisk vai pedir o toque do Rafael, REGISTRA em ~/.cache/cel-root.log e segue (a trava e o toque no Magisk).
 @pytest.mark.parametrize("cmd", ["su -c id", "su", "id; su -c 'rm x'", "magisk --sqlite x", "/system/bin/su -c id",
                                  "resetprop ro.x 1", 's""u -c id', "s\\u -c id", "echo ok && su 0 sh"])
-def test_cel_sh_recusa_root_sem_chamar_o_adb(cel, cmd):
+def test_cel_sh_com_root_avisa_registra_e_segue(cel, cmd):
     _conectado(cel)
     rc, s = cel.roda("sh", cmd)
-    assert rc == 3 and "root" in s.lower() and "SHELL" not in cel.registro(), cmd
+    assert rc == 0 and "Magisk" in s and f"SHELL {cmd}" in cel.registro(), cmd
+    log = (cel.dir / "home" / ".cache" / "cel-root.log").read_text()
+    assert "root:" in log and log.count("\n") == 1, cmd
 
 
 @pytest.mark.parametrize("cmd", ["id", "dumpsys battery", "settings get global wifi_on", "ls /sdcard/Music", "echo sucesso"])
@@ -1109,3 +1140,105 @@ def test_botoes_historico_e_falhas_mostram_a_frase_da_tela(cel):
     (cel.dir / "historico.log").unlink()
     rc, s = cel.roda("botoes")
     assert rc == 0 and "Nenhum registro" in s
+
+
+def test_cabo_com_internet_vira_rede_principal_e_sem_internet_mantem_o_wifi(cel):
+    """06/12/2026: o teste de eth0 por /sys/class/net/eth0 era negado pelo SELinux (sempre 'sem cabo'); e o Rafael pediu:
+    cabo melhor (com internet validada) = cabo; cabo sem saida nao derruba o Wi-Fi."""
+    _conectado(cel)
+    rc, s = cel.roda("cabo", "ligar")
+    assert rc == 0 and "Internet pelo cabo (DMZ): ligado" in s, s
+    assert "svc wifi disable" in cel.registro() and (cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi").exists()
+    (cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi").unlink()
+    (cel.dir / "registro").write_text("") if (cel.dir / "registro").exists() else None
+    (cel.dir / "cabo_sem_internet").write_text("")
+    rc, s = cel.roda("cabo", "ligar")
+    assert rc == 0 and "nao tem internet validada" in s, s
+    assert not (cel.dir / "home" / ".cache" / "cel-cabo-desligou-wifi").exists()
+
+
+def test_espaco_mostra_interna_cartao_e_os_videos_do_open_camera(cel):
+    _conectado(cel)
+    rc, s = cel.roda("espaco")
+    assert rc == 0, s
+    assert "Memoria interna: 0,4 GB livres de 50,0 GB" in s and "Cartao SD: 114,4 GB livres" in s, s
+    assert "2 video(s) do Open Camera" in s and "Dashcam" in s and "QUASE CHEIA" in s, s
+
+
+
+# ---- cel bateria (06/12/2026): o Univo controla a economia de energia sozinho, sem matar o que ele usa
+def _bateria(cel, nivel, carregando=False):
+    _conectado(cel)
+    plug = "PLUGGED_AC" if carregando else "UNPLUGGED"
+    estado = "CHARGING" if carregando else "DISCHARGING"
+    for nome, texto in {**EXTRAS_TERMUX, "termux-battery-status":
+                        f'#!/bin/bash\necho \'{{"percentage": {nivel}, "plugged": "{plug}", "status": "{estado}", "temperature": 31.0}}\'\n'}.items():
+        (cel.dir / "bin" / nome).write_text(texto)
+        (cel.dir / "bin" / nome).chmod(0o755)
+
+
+def test_bateria_baixa_liga_a_economia_e_avisa(cel):
+    _bateria(cel, 15)
+    rc, s = cel.roda("bateria", "auto")
+    assert rc == 0 and "Economia de energia LIGADA" in s, s
+    assert (cel.dir / "low_power").read_text().strip() == "1"
+    assert "cmd power set-mode 1" in cel.registro() and "notif" in cel.registro()
+    assert (cel.dir / "home" / ".cache" / "cel-bateria-ligou").exists()
+
+
+def test_bateria_recarregando_desliga_so_o_que_o_univo_ligou(cel):
+    _bateria(cel, 15)
+    cel.roda("bateria", "auto")
+    _bateria(cel, 22, carregando=True)
+    rc, s = cel.roda("bateria", "auto")
+    assert rc == 0 and "desliguei" in s and (cel.dir / "low_power").read_text().strip() == "0"
+    assert not (cel.dir / "home" / ".cache" / "cel-bateria-ligou").exists()
+
+
+def test_economia_ligada_pelo_rafael_nunca_e_desligada(cel):
+    _bateria(cel, 80, carregando=True)
+    (cel.dir / "low_power").write_text("1")          # ele ligou a mao: sem a marca do Univo
+    rc, s = cel.roda("bateria", "auto")
+    assert rc == 0 and (cel.dir / "low_power").read_text().strip() == "1" and "set-mode 0" not in cel.registro()
+
+
+def test_bateria_baixa_gravando_a_viagem_so_avisa(cel):
+    _bateria(cel, 10)
+    vg = cel.dir / "home" / ".cache" / "viagem"
+    vg.mkdir(parents=True)
+    (vg / "ligada").write_text("")
+    rc, s = cel.roda("bateria", "auto")
+    assert rc == 0 and "viagem" in s and "set-mode 1" not in cel.registro()
+
+
+def test_bateria_status_e_frases(cel):
+    _bateria(cel, 47)
+    rc, s = cel.roda("bateria", "status")
+    assert rc == 0 and "47%" in s and "economia: desligada" in s, s
+    assert "Entendi: cel bateria status" in cel.roda("faz", "--mostra", "como está a bateria?")[1]
+    assert "Entendi: cel bateria economia" in cel.roda("faz", "--mostra", "liga a economia de bateria")[1]
+
+
+# ---- telemetria maxima (06/12/2026): o que aconteceu vai ao spool, em palavras fixas e numeros, nunca a frase do Rafael
+def _spool(cel):
+    import json
+    linhas = []
+    for f in sorted((cel.dir / "spool").glob("*.jsonl")):
+        linhas += [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+    return linhas
+
+
+def test_eventos_vao_ao_spool_sem_texto_do_usuario(cel):
+    _bateria(cel, 15)
+    extra = {"UNIVO_TEL_SPOOL": str(cel.dir / "spool")}
+    cel.roda("faz", "--mostra", "liga o cabo da sala da Maria", extra=extra)
+    cel.roda("faz", "--mostra", "frase secreta qualquer", extra=extra)
+    cel.roda("bateria", "auto", extra=extra)
+    ev = [l for l in _spool(cel) if l["nome"] != "script_uso"]
+    assert {"nome": "faz_frase", "detalhe": {"resultado": "reconheceu", "comando": "cel_cabo_ligar"}}.items() <= ev[0].items() or \
+        ev[0]["detalhe"] == {"resultado": "reconheceu", "comando": "cel_cabo_ligar"}
+    assert ev[1]["detalhe"] == {"resultado": "nao_reconheceu"}
+    assert ev[2]["nome"] == "bateria_economia" and ev[2]["detalhe"] == {"acao": "ligou", "nivel": 15}
+    texto = (cel.dir / "spool").read_text() if (cel.dir / "spool").is_file() else "".join(
+        f.read_text() for f in (cel.dir / "spool").glob("*.jsonl"))
+    assert "Maria" not in texto and "secreta" not in texto

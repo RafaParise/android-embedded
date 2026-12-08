@@ -1,0 +1,114 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# cofre - COFRE DE SENHAS proprio no A12 (07/12/2026, pedido do Rafael: "remova o salvar senhas dos navegadores e implemente
+# o banco de dados offline ... que se comunique com o celular, o Windows e o Linux e vice versa e atualizado").
+# Escolha do Rafael (07/12): Vaultwarden (servidor livre compativel com o Bitwarden) rodando AQUI no Termux, sem nuvem de
+# terceiros; os apps Bitwarden oficiais (celular, Linux, Windows e extensao dos navegadores) sincronizam com ele.
+# Como chega aos outros: um 2o "aparelho" da Tailscale SO do cofre (tailscaled sem VPN, userspace), que publica o
+# Vaultwarden por HTTPS com certificado valido (tailscale serve). O Vaultwarden escuta so em 127.0.0.1: nada fica aberto
+# no Wi-Fi da escola nem na internet; so quem esta na tailnet do Rafael alcanca, e entra com a senha mestra dele.
+# Os programas sao os oficiais estaticos para ARM64 (Vaultwarden da imagem Alpine, Tailscale de pkgs.tailscale.com).
+# O Go novo usa uma chamada de sistema que o Android bloqueia (SIGSYS) ao procurar programas no PATH: por isso o tailscale
+# roda com PATH vazio.
+#   cofre ligar | desligar | estado          sobe/desce o tailscaled do cofre, o Vaultwarden e o HTTPS
+#   cofre entrar                             liga o aparelho do cofre na Tailscale (mostra o link de login: o RAFAEL abre)
+#   cofre cadastro abrir | fechar            abre o cadastro de conta (so para o Rafael criar a dele) e fecha de novo
+#   cofre copia                              copia de seguranca do banco (dados ja criptografados pelo Bitwarden) em ~/cofre/copias
+#   cofre endereco                           o endereco para por nos apps Bitwarden ("Auto-hospedado")
+# Desfazer: `cofre desligar` (os apps Bitwarden seguem com a copia local, so leitura). Apagar de vez = so com o "sim" dele.
+# Nunca: ADMIN_TOKEN (painel admin fica desligado), cadastro aberto esquecido, senha ou frase do Rafael em arquivo ou chat.
+set -u
+D="$HOME/cofre"; B="$D/bin"; SOCK="$D/ts/tailscaled.sock"; LOG="$D/logs"
+NOME_TS="${COFRE_NOME_TS:-a12-cofre}"
+PORTA=8222
+ts() { PATH=/nonexistent "$B/tailscale" --socket="$SOCK" "$@"; }
+vivo() { pidof "$1" >/dev/null 2>&1; }
+dominio() { ts status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1; }
+cadastro_aberto() { [ -e "$D/.cadastro-aberto" ]; }
+# para o Vaultwarden e ESPERA ele sair (07/12: com so "sleep 1" o antigo ainda estava vivo, o sobe_vaultwarden achava que
+# ja estava ligado e o cadastro "aberto" seguia fechado)
+# (este Termux nao tem o p-kill do procps: so pidof + kill)
+mata() { local p; p=$(pidof "$1" 2>/dev/null) && [ -n "$p" ] && kill ${2:+-$2} $p 2>/dev/null; }
+para_vw() { mata vaultwarden; for _ in $(seq 20); do vivo vaultwarden || return 0; sleep 0.5; done; mata vaultwarden 9; sleep 1; ! vivo vaultwarden; }
+
+sobe_tailscaled() {
+  vivo tailscaled && return 0
+  mkdir -p "$D/ts" "$LOG"; chmod 700 "$D/ts"
+  (PATH=/nonexistent exec "$B/tailscaled" --tun=userspace-networking --statedir="$D/ts" --socket="$SOCK" --port=0 \
+     --no-logs-no-support >>"$LOG/tailscaled.log" 2>&1 </dev/null &)
+  for _ in $(seq 20); do ts status >/dev/null 2>&1 && return 0; [ -S "$SOCK" ] && ts version >/dev/null 2>&1 && return 0; sleep 1; done
+  vivo tailscaled
+}
+
+sobe_vaultwarden() {
+  vivo vaultwarden && return 0
+  local dom; dom=$(dominio)
+  mkdir -p "$D/dados" "$LOG"; chmod 700 "$D/dados"
+  local cad=false; cadastro_aberto && cad=true
+  (cd "$D" && env DATA_FOLDER="$D/dados" WEB_VAULT_FOLDER="$D/web-vault" WEB_VAULT_ENABLED=true \
+     ROCKET_ADDRESS=127.0.0.1 ROCKET_PORT=$PORTA ${dom:+DOMAIN="https://$dom"} \
+     SIGNUPS_ALLOWED=$cad INVITATIONS_ALLOWED=false SHOW_PASSWORD_HINT=false PASSWORD_HINTS_ALLOWED=false \
+     DISABLE_ICON_DOWNLOAD=true ICON_SERVICE=internal SENDS_ALLOWED=false \
+     LOGIN_RATELIMIT_SECONDS=60 LOGIN_RATELIMIT_MAX_BURST=5 \
+     LOG_FILE="$LOG/vaultwarden.log" LOG_LEVEL=warn EXTENDED_LOGGING=true \
+     "$B/vaultwarden" >>"$LOG/vaultwarden-saida.log" 2>&1 </dev/null &)
+  for _ in $(seq 20); do curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORTA/alive" && return 0; sleep 1; done
+  return 1
+}
+
+case "${1:-estado}" in
+  ligar)
+    sobe_tailscaled || { echo "o tailscaled do cofre nao subiu (veja $LOG/tailscaled.log)"; exit 1; }
+    if ! ts status >/dev/null 2>&1; then echo "o aparelho do cofre ainda nao entrou na Tailscale: rode 'cofre entrar'"; fi
+    sobe_vaultwarden && echo "Vaultwarden ligado (so em 127.0.0.1:$PORTA)" || { echo "o Vaultwarden nao subiu (veja $LOG)"; exit 1; }
+    if ts status >/dev/null 2>&1; then
+      ts serve --bg "$PORTA" >/dev/null 2>&1 && echo "HTTPS: https://$(dominio)" || echo "HTTPS nao ligou: no painel da Tailscale, DNS > MagicDNS e HTTPS Certificates precisam estar ligados"
+    fi
+    cadastro_aberto && echo "ATENCAO: cadastro ABERTO (feche com 'cofre cadastro fechar' depois de criar a sua conta)"
+    ;;
+  desligar)
+    ts serve reset >/dev/null 2>&1
+    para_vw; mata tailscaled
+    sleep 1; echo "cofre desligado (os apps Bitwarden seguem lendo a copia local)"
+    ;;
+  estado)
+    vivo tailscaled && t="ligado" || t="DESLIGADO"
+    vivo vaultwarden && v="ligado" || v="DESLIGADO"
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORTA/alive" && a="responde" || a="nao responde"
+    echo "tailscaled do cofre: $t | Vaultwarden: $v ($a) | cadastro: $(cadastro_aberto && echo ABERTO || echo fechado)"
+    if vivo tailscaled; then
+      s=$(ts status 2>&1 | head -1)
+      case "$s" in *"Logged out"*|*"NeedsLogin"*) echo "Tailscale do cofre: fora (rode 'cofre entrar')";; *) echo "Tailscale do cofre: dentro, endereco https://$(dominio)";; esac
+    fi
+    ls "$D/copias" 2>/dev/null | tail -1 | sed 's/^/ultima copia: /'
+    ;;
+  entrar)
+    sobe_tailscaled || { echo "o tailscaled do cofre nao subiu"; exit 1; }
+    echo "Abra o link abaixo e autorize com a SUA conta da Tailscale (o nome do aparelho sera $NOME_TS):"
+    # sem grep no meio: o grep so soltava o link quando o "up" terminava (5 min depois), e o Rafael nao via nada (07/12)
+    ts up --hostname="$NOME_TS" --accept-dns=false --accept-routes=false --timeout=300s 2>&1
+    # o Vaultwarden precisa saber o endereco HTTPS (DOMAIN): reinicio ele depois de entrar
+    ts status >/dev/null 2>&1 && { echo "entrou: https://$(dominio)"; para_vw; "$0" ligar; }
+    ;;
+  cadastro)
+    case "${2:-}" in
+      abrir) touch "$D/.cadastro-aberto"; para_vw; sobe_vaultwarden
+             echo "cadastro ABERTO: crie a sua conta em https://$(dominio)/#/register e depois rode 'cofre cadastro fechar'";;
+      fechar) rm -f "$D/.cadastro-aberto"; para_vw; sobe_vaultwarden && echo "cadastro fechado";;
+      *) echo "uso: cofre cadastro abrir|fechar"; exit 2;;
+    esac
+    ;;
+  copia)
+    mkdir -p "$D/copias"; chmod 700 "$D/copias"
+    f="$D/copias/cofre-$(date +%Y%m%d-%H%M).tar"
+    if [ -f "$D/dados/db.sqlite3" ] && command -v sqlite3 >/dev/null 2>&1; then
+      sqlite3 "$D/dados/db.sqlite3" ".timeout 15000" ".backup '$D/dados/db-copia.sqlite3'" || exit 1   # espera o Vaultwarden soltar o banco
+    else
+      cp "$D/dados/db.sqlite3" "$D/dados/db-copia.sqlite3" 2>/dev/null || { echo "ainda nao ha banco"; exit 1; }
+    fi
+    tar -C "$D/dados" -cf "$f" db-copia.sqlite3 rsa_key.pem $(cd "$D/dados" && ls -d attachments 2>/dev/null) && rm -f "$D/dados/db-copia.sqlite3"
+    chmod 600 "$f"; ls -1t "$D/copias"/cofre-*.tar | tail -n +31 | xargs -r rm -f
+    echo "copia: $f"
+    ;;
+  endereco) d=$(dominio); [ -n "$d" ] && echo "https://$d" || echo "ainda sem endereco (rode 'cofre entrar')";;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2;;
+esac

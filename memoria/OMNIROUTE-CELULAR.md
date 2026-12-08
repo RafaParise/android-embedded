@@ -52,3 +52,18 @@ Pedido dele: manter o OmniRoute no A12 "para eu sempre ter uma IA capaz no meu c
 
 ## O episódio do Qwen (01/11) em uma linha
 Ele tentou instalar o OmniRoute em laço (`npm install` de 15 min era morto pelo limite de 300 s do shell dele e gastava 400 a 750 MB) e rodou scripts que apagam `~/.omniroute`, `~/.hermes` e o crontab. Corrigido: instruções (`~/ALINHAMENTO-QWEN.md`, `entrada\01-alinhamento-omniroute-local.md`), seção "Instalação, pacotes e serviços" no `QWEN.md`, 29 de 47 permissões "sempre permitir" removidas de `~/.qwen/settings.json` (cópia `settings.json.antes-alinhamento`) e `.bashrc` consertado. Detalhes em `QWEN-CELULAR.md`.
+
+## 07/12/2026: OmniRoute completo no celular (PEDIDOS-07-12 P13)
+- Pedido do Rafael: o celular sem depender do PC, com as mesmas combos e o painel local. Decisão dele: chaves PRÓPRIAS do
+  celular (a regra de 01/11 continua).
+- Painel: http://127.0.0.1:20129 no navegador do celular (pacotes do painel fora da quarentena; `cel servidor` sobe sem
+  `--headless` quando eles existem; `CEL_SERVIDOR_PAINEL=0` desliga). Sempre ligado pela marca do `cel servidor`.
+- Combos: as 7 do PC (export do banco do PC, só nomes e modelos) com `omni-local combos ARQ`; apelidos ddgw/cfp entendidos.
+  `texto` não funciona no celular (cfp pede Playwright/Chromium).
+- Provedores: gemini, nvidia, openrouter (01/11) + duckduckgo-web e cloudflare-playground sem chave (`omni-local sem-chave`).
+  Faltam groq, cohere, huggingface, nous-research: `colar-chaves.sh groq cohere huggingface nous-research` no Konsole.
+- Sincronização automática (07/12): `scripts/omniroute-celular/sincronizar-combos.sh` roda depois do
+  `omniroute-combos.service` do PC (ExecStartPost, no login e ao meio-dia): combos do PC -> celular, só nomes e modelos.
+- 07/12 (noite): chaves do PC no celular por decisão do Rafael (DECISOES.md): `copiar-chaves-do-pc.sh` (teste no PC
+  antes). Provedores no celular: gemini, nvidia (a do celular), openrouter, groq, cohere, huggingface, nous-research,
+  ollama-cloud, duckduckgo-web, cloudflare-playground. Sem amazon-q (OAuth) e gemini-web (cookie do PC).
