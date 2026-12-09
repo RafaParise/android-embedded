@@ -17,6 +17,9 @@ import time
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
 
 L = "-c android.intent.category.LAUNCHER 1"
+# 09/12/2026: app que o Play Integrity barra com o root manda para a Play Store ao abrir; e o esperado, nao falha
+BLOQUEIO_CONHECIDO = {"br.gov.sp.educacao.saladofuturo.professores":
+                      "conhecido: Play Integrity com root manda para a Play; instalado so para o Ordoc"}
 # (nome, trecho esperado no app em primeiro plano, comando que abre, pacote que precisa estar ativo)
 APPS = [
     ("Telefone", "fossify.phone", "am start -a android.intent.action.DIAL", "org.fossify.phone"),
@@ -36,7 +39,7 @@ APPS = [
     ("MJ PDF", "mudlej", f"monkey -p com.gitlab.mudlej.MjPdfReader {L}", "com.gitlab.mudlej.MjPdfReader"),
     ("F-Droid", "fdroid", f"monkey -p org.fdroid.fdroid {L}", "org.fdroid.fdroid"),
     ("Seal", "junkfood.seal", f"monkey -p com.junkfood.seal {L}", "com.junkfood.seal"),
-    ("Fennec", "fennec", f"monkey -p org.mozilla.fennec_fdroid {L}", "org.mozilla.fennec_fdroid"),
+    ("Cromite", "cromite", f"monkey -p org.cromite.cromite {L}", "org.cromite.cromite"),
     ("Thunderbird", "thunderbird", f"monkey -p net.thunderbird.android {L}", "net.thunderbird.android"),
     ("NewPipe", "newpipe", f"monkey -p org.schabi.newpipe {L}", "org.schabi.newpipe"),
     ("Mensagens", "fossify.messages", f"monkey -p org.fossify.messages {L}", "org.fossify.messages"),
@@ -58,7 +61,7 @@ PAGINAS = [  # paginas das Configuracoes: nao podem derrubar Configuracoes, Devi
 ]
 ESPERADO_SEM = {"Armazenamento": "com.sec.android.app.myfiles"}  # pagina que o UAD-ng avisa que cai sem esse pacote
 NUCLEO = {"Telefone", "Configuracoes", "Gov.br", "SED", "ARENA", "Open Camera"}
-TEMPOS = ["io.github.rafaparise.arena", "org.mozilla.fennec_fdroid", "com.android.settings", "br.gov.meugovbr"]
+TEMPOS = ["io.github.rafaparise.arena", "org.cromite.cromite", "com.android.settings", "br.gov.meugovbr"]
 SISTEMA = ("settings", "lool", "systemui", "launcher", "telecom", "phone")
 
 
@@ -155,6 +158,8 @@ def main():
             nota = "  (pedindo permissao na 1a abertura)"
         elif "ResolverActivity" in pp:
             nota = "  (seletor: mais de um app responde)"
+        elif pkg in BLOQUEIO_CONHECIDO and "com.android.vending" in pp:
+            nota = f"  ({BLOQUEIO_CONHECIDO[pkg]})"
         ok = (esperado in pp or bool(nota)) and not proprios
         falhas += 0 if ok else 1
         print(f"  {'ok    ' if ok else 'FALHOU'} {nome:<22} {pp[:58]}"

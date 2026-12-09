@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""navegador-a12.py - navegador de TESTE no proprio celular: comanda o Fennec do A12 pelo cabo (Marionette, o protocolo de depuracao do Firefox). So biblioteca padrao.
+"""SUBSTITUIDO em 09/12/2026 por scripts/navegador-cromite.py (o Fennec saiu do A12; o Rafael desinstalou).
+navegador-a12.py - navegador de TESTE no proprio celular: comanda o Fennec do A12 pelo cabo (Marionette, o protocolo de depuracao do Firefox). So biblioteca padrao.
 
   python scripts\\navegador-a12.py abrir <url> [--foto arq.png] [--texto arq.txt]   abre a pagina no Fennec, mostra titulo, endereco final e quanto carregou
   python scripts\\navegador-a12.py status                                            versao, DNS seguro e extensoes (com o estado do uBlock Origin)

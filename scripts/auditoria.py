@@ -23,24 +23,25 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 # Apps que o Android precisa ja no boot ou que guardam estado que nao pode corromper: ficam na memoria interna
 # (no cartao adotado so existem depois que o vold monta o volume; teclado e navegador padrao voltaram ao Google/Chrome no reboot).
-INTERNOS = ["helium314.keyboard", "org.fossify.messages", "org.fossify.clock", "org.mozilla.fennec_fdroid",
+INTERNOS = ["helium314.keyboard", "org.fossify.messages", "org.fossify.clock", "org.cromite.cromite",
             "org.videolan.vlc", "com.junkfood.seal", "com.termux"]
 ESSENCIAIS = ["com.google.android.gms", "com.android.vending", "com.google.android.webview", "com.android.settings",
               "com.android.systemui", "com.android.phone", "com.android.server.telecom", "com.sec.android.app.launcher",
               "com.samsung.android.incallui", "com.samsung.android.app.telephonyui", "com.android.bips", "com.google.android.documentsui",
               "com.google.android.captiveportallogin", "com.google.android.networkstack", "com.samsung.android.providers.contacts",
               "com.android.providers.telephony", "com.android.mms.service", "com.android.externalstorage"]
-USUARIO = ["br.gov.meugovbr", "br.gov.sp.educacao.sed.android", "br.gov.sp.educacao.saladofuturo.professores",
-           "com.whatsapp.w4b", "com.microsoft.teams", "com.microsoft.office.outlook", "io.github.rafaparise.arena",
+# 09/12/2026: gov.br fora (nao abre com root, desinstalado 08/12), Outlook e Thunderbird fora (e-mail pelo Gmail e Outlook web)
+USUARIO = ["br.gov.sp.educacao.sed.android", "br.gov.sp.educacao.saladofuturo.professores",
+           "com.whatsapp.w4b", "com.microsoft.teams", "io.github.rafaparise.arena",
            "com.termux", "com.tailscale.ipn"]
 FOSS = ["helium314.keyboard", "org.fossify.messages", "org.fossify.clock", "org.fossify.calendar", "org.fossify.notes",
-        "org.fossify.gallery", "org.fossify.filemanager", "org.fossify.math", "org.mozilla.fennec_fdroid",
-        "net.thunderbird.android", "org.schabi.newpipe", "org.videolan.vlc", "com.junkfood.seal", "app.organicmaps",
+        "org.fossify.gallery", "org.fossify.filemanager", "org.fossify.math", "org.cromite.cromite",
+        "org.schabi.newpipe", "org.videolan.vlc", "com.junkfood.seal", "app.organicmaps",
         "net.sourceforge.opencamera", "com.gitlab.mudlej.MjPdfReader", "com.google.android.diskusage", "org.fdroid.fdroid",
         "org.kde.kdeconnect_tp", "com.freerdp.afreerdp", "com.termux", "info.dvkr.screenstream",
         "org.fossify.contacts", "org.fossify.phone", "org.documentfoundation.libreoffice"]  # FeedTV: o Rafael desinstalou em 30/10
 # com.mattgmg.miracastwidget: DESATIVADO a pedido do Rafael em 05/11 (o A12 nao tem Smart View; a TV e pelo ScreenStream)
-PAPEIS = {"android.app.role.SMS": "org.fossify.messages", "android.app.role.BROWSER": "org.mozilla.fennec_fdroid",
+PAPEIS = {"android.app.role.SMS": "org.fossify.messages", "android.app.role.BROWSER": "org.cromite.cromite",
           "android.app.role.HOME": "app.lawnchair", "android.app.role.DIALER": "org.fossify.phone"}
 IME = "helium314.keyboard/.latin.LatinIME"  # 03/12/2026: HeliBoard (sem telemetria) + ABNT2 do Dell pelo modulo a12-teclado; antes Samsung Keyboard
 # Desativados antes do projeto (script antigo do Rafael) ou por troca manual; conhecidos e aceitos
@@ -50,7 +51,8 @@ ESPERADOS_FORA = {"com.samsung.android.messaging": "trocado pelo Fossify Mensage
 AJUSTES = [("system", "accessibility_reduce_transparency", "1"),  # 05/11 (DECISOES); conferida desde 20/11
            ("global", "window_animation_scale", "0.0"), ("global", "transition_animation_scale", "0.0"),
            ("global", "animator_duration_scale", "0.0"), ("system", "show_touches", "1"), ("global", "mobile_data_always_on", "0"),
-           ("global", "wifi_scan_always_enabled", "0"), ("global", "ble_scan_always_enabled", "0"),
+           ("global", "wifi_scan_always_enabled", "1"),  # 09/12: 1 de proposito (rastro pela rede com o GPS quebrado: 18-24 m)
+            ("global", "ble_scan_always_enabled", "0"),
            ("global", "force_resizable_activities", "1"), ("global", "enable_freeform_support", "1"), ("secure", "upload_apk_enable", "0"),
            ("global", "send_action_app_error", "0"), ("global", "upload_apk_enable", "0"),
            ("global", "location_background_throttle_interval_ms", "3600000"), ("global", "wifi_suspend_optimizations_enabled", "0"),
@@ -74,7 +76,8 @@ def donos_papel(papel, sh_=None):
     """Donos de um papel (android.app.role.X). O Android 12 deste A12 NAO tem "cmd role get-role-holders" (02/12/2026:
     "Unknown command"): le o "dumpsys role" (holders=a;b)."""
     texto = (sh_ or sh)("dumpsys role")
-    m = re.search(r"name=" + re.escape(papel) + r"\s*\n\s*holders=([^\n]*)", texto)
+    # 09/12/2026: o bloco ganhou "fallback_enabled=..." entre o nome e os donos; aceita ate 3 linhas no meio
+    m = re.search(r"name=" + re.escape(papel) + r"\s*\n(?:[ \t]*(?!name=|holders=)[^\n]*\n){0,3}?[ \t]*holders=([^\n]*)", texto)
     return sorted(x.strip() for x in m.group(1).split(";") if x.strip()) if m else []
 
 def reg(sec, nivel, item, det=""):
@@ -311,7 +314,10 @@ def dashcam(todos):
         v = sh(f"settings get {ns} {k}")
         reg(s, "OK" if v == "1" else "AVISO", k, v + " (so vale depois de reiniciar)")
     perm = sh("dumpsys package net.sourceforge.opencamera | grep -E 'android.permission.(CAMERA|RECORD_AUDIO):'")
-    reg(s, "OK" if perm.count("granted=true") == 2 else "FALHA", "Open Camera: camera e microfone concedidos", perm.replace(chr(10), " ")[:90])
+    # 09/12/2026: Open Camera virou app do sistema (atualizado): o dumpsys lista cada permissao duas vezes
+    concedidas = {x.split(":")[0].strip() for x in perm.splitlines() if "granted=true" in x}
+    falta = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO"} - concedidas
+    reg(s, "OK" if not falta else "FALHA", "Open Camera: camera e microfone concedidos", "falta: " + ", ".join(sorted(falta)) if falta else "ambas")
     # O Dashcam grava no cartao PORTATIL (Open Camera por SAF). A pasta so existe com esse cartao montado: com o cartao adotado (ocioso)
     # ou sem cartao (estado de 28/10) ela nao existe e isso e AVISO, nao FALHA. /storage/emulated/0/Dashcam NAO e exigida.
     vols = volumes()

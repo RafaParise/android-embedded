@@ -44,7 +44,9 @@ def resumir(texto):
         return {"linhas": 0}
     t0 = _num(linhas[0]["epoch_ms"])
     duracao = (_num(linhas[-1]["epoch_ms"]) - t0) / 1000
-    com_pos = [l for l in linhas if _num(l["lat"]) is not None]
+    # 09/12/2026: coluna "fonte" (gps | rede); arquivos antigos não têm (= gps). A qualidade do GPS se mede só no GPS.
+    rede = [l for l in linhas if (l.get("fonte") or "") == "rede" and _num(l["lat"]) is not None]
+    com_pos = [l for l in linhas if _num(l["lat"]) is not None and (l.get("fonte") or "gps") == "gps"]
     primeira = (_num(com_pos[0]["epoch_ms"]) - t0) / 1000 if com_pos else None
     vistos = [int(l["vistos"]) for l in linhas]
     usados = [int(l["usados"]) for l in linhas]
@@ -64,6 +66,7 @@ def resumir(texto):
         "duracao_s": round(duracao),
         "primeira_posicao_s": None if primeira is None else round(primeira),
         "pct_com_posicao": round(100 * len(com_pos) / len(linhas)),
+        "pct_pela_rede": round(100 * len(rede) / len(linhas)),
         "vistos_max": max(vistos),
         "usados_mediana": statistics.median(usados),
         "usados_max": max(usados),

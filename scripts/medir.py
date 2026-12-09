@@ -24,7 +24,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 # (rotulo, pacote): abertura a frio. Apps que nao existirem ou estiverem desativados sao ignorados.
 # NUNCA incluir com.termux: o force-stop mata o guarda da saida, o sshd e o laco do Termux:Boot (ninguem os religa).
 APPS = [("Configuracoes", "com.android.settings"), ("ARENA", "io.github.rafaparise.arena"),
-        ("Navegador Fennec", "org.mozilla.fennec_fdroid"), ("Chrome", "com.android.chrome"),
+        ("Navegador Cromite", "org.cromite.cromite"), ("Chrome", "com.android.chrome"),
         ("Mensagens Fossify", "org.fossify.messages"), ("Galeria Fossify", "org.fossify.gallery"),
         ("Google Maps", "com.google.android.apps.maps"), ("Gov.br", "br.gov.meugovbr"), ("SED", "br.gov.sp.educacao.sed.android"),
         ("Telefone Samsung", "com.samsung.android.dialer"), ("Telefone Fossify", "org.fossify.phone"),

@@ -178,3 +178,9 @@ dumpsys meminfo desses processos. O smaps_rollup TRAVA no kernel em alguns proce
 - Decisão: Cromite padrão (`cmd role add-role-holder android.app.role.BROWSER org.cromite.cromite 0`, root), na barra
   fixa no lugar do Fennec; Fulguris removido. Fennec fica até o Rafael dizer (favoritos/senhas). Parte do ganho é o
   bloqueio de anúncios (é o uso real). APK do Cromite: 324 MB (GitHub uazo/cromite, arm64_ChromePublic.apk).
+
+## Rede com root: TCP BIC x CUBIC, medida de 09/12/2026 ~06:15 (pedido do Rafael: "internet no máximo com root")
+[Certo: A12 com root, cabo + saída pelo PC (tun1), 25 MB da Cloudflare pelo curl do Termux, 3 rodadas alternadas]
+BIC (padrão do kernel) 3,30 / 3,26 / 3,27 MB/s; CUBIC 4,10 / 3,24 / 3,09 MB/s. Empate dentro do ruído: o limite é o
+caminho (celular → PC → internet, ~26 Mbps), não o algoritmo. Disponíveis só reno/bic/cubic (sem BBR). Buffers TCP já
+folgados (rmem/wmem até 3 MB; rmem_max 32 MB). Fica BIC; nada gravado. Não repetir sem mudar o caminho (sem saída pelo PC).

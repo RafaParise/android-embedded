@@ -50,7 +50,7 @@ ORDEM = {OK: 0, AT: 1, AL: 2}
 ESTADO_BAT = {1: "estado ?", 2: "carregando", 3: "descarregando", 4: "sem carga", 5: "cheia"}
 NOMES_TERMICA = {0: "nenhuma", 1: "leve", 2: "moderada", 3: "grave", 4: "critica", 5: "emergencia", 6: "desligando"}
 FOSS = ("org.fossify.phone", "org.fossify.messages", "org.fossify.contacts", "org.fossify.gallery", "org.fossify.clock",
-        "org.fossify.calendar", "org.fossify.notes", "org.fossify.filemanager", "org.mozilla.fennec_fdroid", "app.organicmaps",
+        "org.fossify.calendar", "org.fossify.notes", "org.fossify.filemanager", "org.cromite.cromite", "app.organicmaps",
         "net.sourceforge.opencamera", "org.schabi.newpipe", "org.videolan.vlc", "com.junkfood.seal", "com.termux",
         "org.kde.kdeconnect_tp", "net.thunderbird.android", "com.tailscale.ipn", "helium314.keyboard")
 URL_FOTA = "https://fota-cloud-dn.ospserver.net/firmware/{csc}/{modelo}/version.xml"

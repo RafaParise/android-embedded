@@ -679,6 +679,8 @@ ICONES = {
     "br.kit.botoes/br.kit.botoes.WebDrive": lambda: ICONES["com.google.android.apps.docs"](),
     "br.kit.botoes/br.kit.botoes.WebGmail": lambda: ICONES["com.google.android.gm"](),
     "br.kit.botoes/br.kit.botoes.WebTeams": lambda: ICONES["com.microsoft.teams"](),
+    # 09/12/2026: o app do Instagram saiu (Meta); fica o site no navegador, com o mesmo ícone pixel
+    "br.kit.botoes/br.kit.botoes.WebInstagram": lambda: ICONES["com.instagram.android"](),
     # 08/12/2026: OldBoard (leitor KW1281 do Gol pelo cabo KKL; projeto carro-diag)
     "com.oldboard.oldboard": lambda: T().k(0, 2, 20, 16).t("OBD", 5, 4, "b").t("GOL", 5, 11, "b"),
     # 08/12/2026: Univo Injecao (app proprio, 100% Rust, projeto carro-diag): "INJ" sobre o "U" do Univo

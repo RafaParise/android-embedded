@@ -681,5 +681,16 @@
       "com.google.android.apps.docs": "com.ordoc.app",
       "com.microsoft.skydrive": "com.ordoc.app"
     }
+  },
+  "META-instagram": {
+    "aplicavel": true,
+    "descricao": "Rafael, 09/12/2026: 'pode restringir e remover o instagram, crie o atalho para a versao de navegador'. App da Meta (coleta, acordava a CPU). Substituto: atalho br.kit.botoes/.WebInstagram (https://www.instagram.com/ no navegador padrao, Cromite). Desfaz: lote-pacotes.py META-instagram --restaurar.",
+    "pacotes": [
+      "com.instagram.android"
+    ],
+    "substitutos": {
+      "com.instagram.android": "br.kit.botoes"
+    },
+    "remocao_autorizada": "Rafael, 09/12/2026 (mensagem do dia)"
   }
 }

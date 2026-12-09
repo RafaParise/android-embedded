@@ -977,3 +977,145 @@ Segundo plano: `nohup python -u script.py > log.txt 2>&1 &`, PID por `pgrep -af 
   ALTURA da janela (a densidade do A12 veio errada) e só na `content_rect()` (a barra de navegação cobria a tela).
 - APK: `aapt2 link` (só o manifesto) + `lib/arm64-v8a/*.so` sem compressão + zipalign + apksigner
   (`~/Projetos/carro-diag/ferramentas/apk.sh instalar`). Testar as telas no PC antes: `cargo run --example foto`.
+
+## Chacoalhar = Open Camera gravando (Botões, 09/12/2026)
+- **O que faz:** 3 sacudidas fortes (acima de 2,6 g) em até 1,2 s, com a tela ACESA (vale na tela de bloqueio) abrem o
+  Open Camera em modo vídeo e o Botões toca no botão de gravar. Vibra 1 vez ao abrir e 2 quando a gravação começa.
+  Depois de disparar, 6 s de descanso. Câmera já em uso = nada acontece.
+- **Limites:** tela apagada = o sistema não entrega o acelerômetro (não dispara). O disparador interno do Open Camera
+  não é exportado, por isso o toque é pela acessibilidade (o serviço agora pode ler janelas, mas o código só olha a do
+  Open Camera e só o id `take_photo`).
+- **Conferir:** `adb shell dumpsys sensorservice | grep botoes.Servico` (samplingPeriod=40000us); log `adb logcat -s Botoes`
+  mostra "chacoalhar: gravar true".
+- **Desligar:** não há chave ainda; tirar o Botões da acessibilidade desliga junto (o modo banco já faz isso nos bancos).
+- Código: `apps/botoes/src/br/kit/botoes/Chacoalhar.java` (lógica, teste no PC: `scripts/tests/test_botoes_chacoalhar.py`)
+  e `Servico.java` (`vigiarChacoalhar`, `cameraGravando`, `apertarGravar`).
+
+## Operar o PC de casa pelo celular SÓ com toques (09/12/2026, conferido de madrugada)
+- **Conferido:** KRDP (RDP) e Sunshine (Moonlight) ligados; do celular, pela Tailscale, abrem 3389, 47984/47989 e SSH 22;
+  PC sem suspensão automática; login automático no Plasma Login; certificado do KRDP até 2036.
+- **aRDP** (com.iiordanov.freeaRDP): conexão "PC de casa" criada (RafaParise@100.64.0.1:3389), certificado conferido
+  (51:FF:54…6F:03) e aceito. Teste chegou ao PAM do PC: só a senha (em branco) foi recusada. O Rafael digita a senha no
+  1º acesso (marcar "Manter" se quiser salvar). JÁ AJUSTADO por root no banco do app (VncDatabase, cópia antes em
+  diagnostico/): INPUTMODE=TOUCHPAD_MODE (touchpad simulado: o KRDP só move o cursor no MOVE e o toque direto clicava no
+  lugar antigo), PREFERSENDINGUNICODE=0 (teclas por código: o Unicode era o que não digitava no aFreeRDP),
+  LAYOUTMAP=Portuguese (Brazil) (igual ao ABNT2 do PC), FOLLOWMOUSE=1. O aFreeRDP perdeu o perfil no reset.
+- **Moonlight** 12.2 (F-Droid, hash conferido) instalado; PC "bazzite" cadastrado pelo IP da Tailscale. FALTA o
+  pareamento: tocar no PC no Moonlight → aparece um PIN → no PC, página do Sunshine (https://localhost:47990, senha dele)
+  > PIN. Toques (modo trackpad, o padrão): arrastar move o cursor, toque = clique, toque longo = botão direito,
+  2 dedos = rolar, **3 dedos = teclado do celular** (digita no PC, inclusive a senha da tela de bloqueio).
+  Ajustado por root: 30 fps e 3 Mbps (~1,3 GB/h), conferido na tela de ajustes.
+  **09/12, 1ª tentativa (na escola) deu erro:** o PIN que o Moonlight mostra só vale digitado NO PC (painel do Sunshine);
+  de fora de casa: entrar pelo aFreeRDP, abrir https://localhost:47990 no Chromium do PC e digitar o PIN ali, com o
+  Moonlight esperando (ele desiste em 1-2 min). O painel não abre pelo navegador do celular fora de casa
+  (`origin_web_ui_allowed = lan`, de propósito: o PC está na DMZ). A rede não era o problema: do 4G, 47984/47989/48010
+  respondem pela Tailscale. Desde 09/12 o Sunshine grava em `min_log_level = debug` e a telemetria (fonte `pc.remoto`)
+  diz no resumo: pareamento pedido/concluído/NÃO concluído com o motivo (PIN não digitado no PC; PIN errado), erros do
+  Sunshine e se ele/KRDP estão no ar. Desfazer o debug: apagar a linha no `~/.config/sunshine/sunshine.conf`.
+- **Tela de bloqueio do PC:** o KDE bloqueia em 5 min. Destravar = digitar a senha: pelo Moonlight (3 dedos) ou pelo
+  teclado do aRDP. Último recurso: `~/Projetos/parise-linux/scripts/rdp-linux.sh --aplicar --sem-bloqueio` (desfaz com
+  `--desfazer`); decisão do Rafael (o PC fica sem bloqueio em casa).
+- **Dados móveis:** Moonlight já em 30 fps/3 Mbps; o aRDP gasta pouco com a tela parada.
+- Moonlight e aRDP na tela inicial (ícones pixel); cache de ícones do Lawnchair limpo (Mercado Pago diagonal aparece).
+- **Câmera do sistema (09/12 05:31, depois do reinício):** `IMAGE_CAPTURE` e `VIDEO_CAPTURE` → Open Camera (módulo
+  a12-opencamera; o pacote ficou SYSTEM + UPDATED_SYSTEM_APP). Logo depois do boot o shell não resolve NENHUM intent
+  (nem link): esperar ~30 s antes de concluir que falhou.
+- **Se não conectar:** `pc` no Termux (terminal do PC) e `systemctl --user restart app-org.kde.krdpserver`.
+- **Correção 09/12 ~05:45 (teste do Rafael):** o que ele usou foi o **aFreeRDP** (perfil recriado por ele): "/" saía ";",
+  toque caía acima, acentos e ç não iam. O KRDP 6.8.4 TEM rotina de teclado Unicode (`unicodeKeyboardEvent` +
+  `xkb_utf32_to_keysym`: acha a tecla no ABNT2 do PC); código de tecla com mapa americano dá ";" no lugar de "/".
+  aRDP "PC de casa" refeito: toque DIRETO (TOUCH_ZOOM_MODE), Unicode ligado (PREFERSENDINGUNICODE=1) e resolução
+  personalizada 1280x720 = a do PC (RDPRESTYPE=2), para o ponto do dedo bater 1:1 com a imagem (antes pedia a
+  resolução do celular e o servidor escalava diferente). Cópia antes: scratchpad a2-antes.db. FALTA o teste dele no aRDP
+  ("/", "ç", "á", toque na barra de tarefas). Se acento ainda falhar: o teclado na tela do PC (atalho "Teclado na tela").
+- **Medição de 09/12 ~05:50 (usuário de teste temporário no KRDP, depois removido do krdpserverrc e da carteira):**
+  TOQUE do aRDP com resolução personalizada 1280x720 = EXATO (varredura vertical e horizontal: o cursor cai sempre no
+  mesmo deslocamento fixo de (-4,-9), que é só a margem do desenho da seta; método: foto do PC com e sem cursor e a
+  diferença). TECLADO (defeitos do KRDP 6.8.4): mapa Brasil = letras/números/ç certos, mas o que usa AltGr sai sem ele
+  ("/" = AltGr+Q no mapa → "q"); mapa EUA = "/" vira ";"; caminho Unicode = "/" certo, mas letras saem no nível do
+  AltGr ("x"→"»"). Ficou: mapa Brasil + Unicode ligado. Símbolos com AltGr (/ ? ° etc.): teclado na tela do PC (ícone de
+  teclado na barra de tarefas ou atalho "Teclado na tela"). Conexão "teste-claude" ainda no aRDP (senha já inválida):
+  apagar quando o celular estiver livre.
+- **ERRO MEU 09/12 ~06:00 (corrigido):** deixei a "PC de casa" com Unicode ligado (PREFERSENDINGUNICODE=1) sem testar as
+  letras nessa combinação; o Rafael ficou sem digitar no PC. Conserto: Unicode DESLIGADO (mapa Brasil: letras, números
+  e ç certos; só símbolos com AltGr falham) e todos os modificadores soltos no PC (ydotoold temporário + `ydotool key`
+  aperta/solta 100,56,42,54,29,97,125,126). Prova: caixa do kdialog recebeu "xyzabc" certo. Conexão de teste apagada.
+  Regra: teste de teclado remoto só em combinação TESTADA de ponta a ponta antes de deixar para o Rafael.
+
+## Trabalhar no celular a distância, em qualquer rede (conferido 09/12/2026 ~06:15)
+- **PC → celular (Claude Code e Univo do PC):** serviço `adb-auto` (systemd do usuário) troca sozinho cabo > DMZ > rede
+  local > gateway > **Tailscale** (`galaxy-a12` = 100.64.0.2:5555), só aceita o A12 pelo ro.serialno. Provado agora:
+  `adb connect 100.64.0.2:5555` respondeu; depois do reinício de 05:30 o ADB voltou sozinho às 05:32
+  (`/data/adb/service.d/50-adb-wifi.sh` reabre a 5555). Nos dados móveis é o mesmo caminho (Tailscale).
+- **Celular → PC:** no Termux, `pc` (terminal do PC) e `pc-claude` (Claude Code em ~/Projetos), pela chave
+  `id_ed25519_pc` e `Host pc` = 100.64.0.1. Provado: `ssh pc` → bazzite; `claude` no PATH do login.
+- Os Univo do celular falam com o PC pela ponte (20130) pela Tailscale; o OmniRoute do PC idem.
+- Gasto de dados: ADB parado é quase nada; cada foto de tela ~150-250 KB.
+
+## Rastro do GPS (Botões, 08-09/12/2026)
+- Ligar/desligar: painel rápido > botão "GPS rastro" (azul = gravando). Prova de que grava: a notificação
+  "GPS rastro (offline)" fica no painel. Tocar de novo DESLIGA (09/12: o toque para "religar" desligou o rastro).
+- Grava a cada segundo, sem internet, em `Android/data/br.kit.botoes/files/gps/AAAAMMDD-HHMMSS.csv`; para sozinho em 2 h.
+  A posição não sai do celular. Coluna `fonte`: `gps` (precisa) ou `rede` (torres/Wi-Fi, aproximada, ~50-500 m).
+- Provado 09/12 08:45 (com root, `su -c am start-foreground-service -n br.kit.botoes/.GpsService`; parar: `am startservice
+  -n br.kit.botoes/.GpsService -a br.kit.botoes.GPS_PARAR`): 1ª posição da rede em ~80 s, depois a cada ~5 s, precisão 18-24 m.
+  Precisa de Configurações > Local > Serviços > Precisão de Local do Google LIGADA (está).
+- O GPS do A12 está com DEFEITO DE HARDWARE (sinal 0 dB-Hz, nenhuma posição em 46 min dirigindo): até o conserto o
+  rastro sai só pela rede, e o aviso diz "sem satélite há X min; pela rede: N posições aproximadas".
+- Resumo sem coordenadas: `python3 scripts/gps-analisar.py` (no PC; `pct_com_posicao` = GPS, `pct_pela_rede` = rede).
+- Eventos `gps` (ligou/parou, porque, posicoes, posicoes_rede) em `Android/media/br.kit.botoes/botoes.jsonl`.
+
+## Univo Chat no PC (09/12/2026)
+- Abrir: menu do Linux > "Univo Chat" (ou `~/Projetos/univo-core/bin/univo chat`); no Windows, `bin\univo-chat.cmd`.
+  Abre uma janela do Chromium em 127.0.0.1:20150 (só o próprio PC). Abrir SEMPRE pelo atalho: a chave vai só no endereço
+  de abertura (depois do #) e em `~/.local/share/univo-core/chat.token` (só o dono lê); o endereço sozinho não funciona.
+- Mesmas sessões do terminal e do chat do celular (`chat-N`): a lista da esquerda mostra data e a 1ª fala. Ferramenta que
+  precisa de autorização aparece com Sim/Não (5 min sem resposta = Não). O servidor segue aberto ao fechar a janela;
+  abrir de novo só mostra a janela. Parar: `kill` do PID dono da porta 20150 (nunca `pkill -f` com o texto do comando).
+
+## WhatsApp com o mínimo de coleta da Meta (09/12/2026)
+- Script: `python3 scripts/whatsapp-privacidade.py` (simula) / `--aplicar` / `--desfazer` (estado original em
+  `diagnostico/whatsapp-privacidade-antes.json`). Fora de casa: `ANDROID_SERIAL=100.64.0.2:5555`.
+- Aplicado em 09/12 no WA Business (com.whatsapp.w4b 2.26.47): sem localização (fina e aproximada; a varredura de Wi-Fi e
+  a localização contínua caem junto), sem estado do telefone, sem lista de contas do Google (GET_ACCOUNTS uid ignore),
+  sem instalar apps. Conferido: o app abre e lista as conversas normalmente.
+- No app: Configurações > Privacidade > Avançado: "Proteger endereço IP nas ligações" e "Desativar prévia de links"
+  LIGADOS. Instagram e Facebook: nenhuma conta ligada (Ferramentas > Instagram e Facebook só mostra "Conecte").
+- Lição: no Android 12 `appops set PACOTE GET_ACCOUNTS ignore` responde rc 0 e NÃO muda; vale `appops set --uid`.
+  WIFI_SCAN e MONITOR_LOCATION não têm modo próprio: seguem a COARSE_LOCATION.
+- O que NÃO dá [Certo: faq.whatsapp.com]: usar sem o app oficial (aparelho principal obrigatório, ligados saem em 14 dias).
+  Meta AI: sem chave geral no app; ela só lê o que for mandado a ela (não marcar @Meta AI; "Privacidade avançada da
+  conversa" por conversa bloqueia o uso dela ali). Telemetria do app vai pela conexão das mensagens [Provável]: hosts não
+  corta sem quebrar.
+- Escolhas do Rafael ainda abertas: tirar os CONTATOS (`--sem-contatos`: a Meta deixa de receber a agenda; nomes viram
+  números); "Backup criptografado de ponta a ponta" (pede senha ou chave de 64 dígitos, guardar no cofre); "Configurações
+  rigorosas da conta" (reduz qualidade de ligação). O Instagram saiu em 09/12 (receita abaixo).
+- Os serviços da Meta que a Samsung traz (com.facebook.appmanager/.services/.system) estão desinstalados para o usuário.
+
+## Testar uma página no próprio celular (Cromite, 09/12/2026)
+- `python3 scripts/navegador-cromite.py abrir <url> [--texto arq.txt] [--foto arq.png]`: abre numa aba NOVA, mostra título,
+  endereço final, tempo e tamanho do texto, e fecha a aba no fim (as abas do Rafael ficam). `status` = versão e abas.
+- Como: protocolo DevTools pela porta abstrata `chrome_devtools_remote` (existe com a depuração USB ligada; só o shell
+  conecta) e o túnel `adb forward tcp:9333`, aberto só durante o comando. No Android o `/json/new` dá HTTP 500: a aba
+  nasce por `Target.createTarget`. A foto exige o Cromite na tela (aba escondida não é desenhada): com `--foto` ele vem
+  para a frente e no fim volta a tela inicial; se o Cromite já estiver na frente, recusa sem `--forcar`.
+
+## Apps padrão para mapa e imagem (09/12/2026)
+- Mapa (geo:) = Google Maps (escolha do Rafael em 05/12: "vou manter apenas o Maps"); imagem = Galeria Fossify. Feito pela
+  janela "Abrir com" > app > "Sempre". Cuidado: se o app já vem marcado, o 1º toque nele abre "só uma vez"; tocar direto
+  em "Sempre". Conferir: `cmd package resolve-activity --brief -a android.intent.action.VIEW -d geo:0,0`. Desfazer:
+  Configurações > Apps > (app) > Definir como padrão > Limpar padrões.
+- Teste de fumaça (`scripts/teste-fumaca.py`) em 09/12: tudo ok; a Sala do Futuro Professor abre a Play (Play Integrity
+  com root) e conta como bloqueio conhecido.
+
+## Instagram só pelo navegador (09/12/2026)
+- Pedido do Rafael: "pode restringir e remover o instagram, crie o atalho para a versão de navegador".
+- App removido para o usuário pelo lote `META-instagram` de `scripts/lotes-bloatware.json` (substituto `br.kit.botoes`,
+  `remocao_autorizada` do dia): `python3 scripts/lote-pacotes.py META-instagram` (simulação), `--aplicar` (desativa),
+  `--remover` (`pm uninstall -k --user 0`). Desfazer: `python3 scripts/lote-pacotes.py META-instagram --restaurar`.
+- Atalho: alias `.WebInstagram` dos Botões (`apps/botoes/gerar_manifesto.py`, meta-data `url` = instagram.com), abre no
+  Cromite, sem as permissões e a coleta do app (câmera, contatos, localização em segundo plano). Ícone pixel em
+  `scripts/icones_desenho.py` (mesmo desenho do app); depois de mudar ícone: `icones-univo.py exportar/gerar/pacote`,
+  instalar `diagnostico/icones-Univo/icones-Univo.apk`, `lawnchair-alfabetico.py --incluir-faltando --so-incluir --aplicar`.
+- Conferir: `am start -n br.kit.botoes/.WebInstagram` deixa o Cromite na frente com instagram.com; o ícone fica na
+  página 2 da tela inicial, em ordem alfabética.

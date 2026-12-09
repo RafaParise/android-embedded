@@ -271,3 +271,5 @@ Formato: data · o que aconteceu · o certo. Lições do próprio Univo e do Raf
 Um modo de demonstração (simulador) gravava leituras no mesmo arquivo da telemetria real: as IAs aprenderiam com um
 carro que não existe. Regra: toda gravação de telemetria confere a ORIGEM (cabo/aparelho real) e há teste para isso;
 depois de um teste com simulador, conferir os arquivos e o tel.db e apagar o que for falso.
+
+- 09/12/2026 (Claude, diario #21): ERRO: o Word saiu dizendo 71/71 sem conferir a comparação (títulos de 1-3 letras do OCR contavam como acerto; o real era 53/71) e o PID foi 'estimado' | CERTO: antes de declarar o placar, conferir 5 linhas da comparação contra o gabarito e exigir título com pelo menos 4 letras; PID só pelo pgrep -f do script
