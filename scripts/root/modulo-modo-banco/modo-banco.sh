@@ -11,7 +11,7 @@ SALVO=${MODO_BANCO_SALVO:-/data/adb/a12-modo-banco.acess}
 # desligado ele abriu e ficou]. Apps de sem-adb.txt: o ADB desliga enquanto estao na frente e volta ao sair.
 ADB_SALVO=${MODO_BANCO_ADB:-/data/adb/a12-modo-banco.adb}
 L=${MODO_BANCO_LOG:-/data/adb/a12-modo-banco.log}
-TIRAR="br.kit.botoes/ org.kde.kdeconnect_tp/"
+TIRAR="br.kit.botoes/ org.kde.kdeconnect_tp/ app.lawnchair/"  # 08/12: o Lawnchair (dois toques = desligar a tela) tambem sai e volta
 REMOTOS="com.freerdp.afreerdp com.iiordanov.freeaRDP"
 
 reg() { echo "$(date '+%F %T') $*" >> "$L"; }
@@ -68,6 +68,30 @@ curar() {  # o "Fechar app" do Play mata o Botoes e o servico dele fica parado: 
   settings put secure accessibility_enabled 1
   reg "Botoes estava parado (fechado pelo Play?): religado"
   tel modo_banco '{"acao":"religou_botoes"}'
+}
+
+LAWN="app.lawnchair/app.lawnchair.LawnchairAccessibilityService"
+BOTOES="br.kit.botoes/br.kit.botoes.Servico"
+garantir_servico() {  # $1 = pacote, $2 = servico. 08/12/2026: o Android TIRA da lista o servico de um app forcado a parar
+  # (force-stop do Ordem-A-Z, "Fechar app" da Play, cache de icones): os dois toques, os botoes de volume e a trava de
+  # toque paravam. Fora do modo banco, o servico volta na lista (o Android religa).
+  [ -s "$SALVO" ] && return 0
+  pm path "$1" >/dev/null 2>&1 || return 0
+  a=$(settings get secure enabled_accessibility_services)
+  case "$a" in *"$2"*) return 0 ;; esac
+  if [ -z "$a" ] || [ "$a" = null ]; then novo="$2"; else novo="$a:$2"; fi
+  settings put secure enabled_accessibility_services "$novo"
+  settings put secure accessibility_enabled 1
+  reg "$1 estava fora da acessibilidade (force-stop?): devolvido"
+  tel modo_banco "{\"acao\":\"religou\",\"app\":\"$1\"}"
+}
+ATRASO=${MODO_BANCO_ATRASO:-4}
+garantir_agora() { garantir_servico app.lawnchair "$LAWN"; garantir_servico br.kit.botoes "$BOTOES"; }
+# o Android tira o servico COM ATRASO depois do force-stop (visto em 08/12: 1 s depois de devolvido, sumiu de novo):
+# confere agora e de novo ATRASO segundos depois, em segundo plano (o vigia segue lendo os eventos)
+garantir_lawnchair() {
+  garantir_agora
+  [ "$ATRASO" -gt 0 ] 2>/dev/null && ( sleep "$ATRASO"; garantir_agora ) &
 }
 
 sem_remotos() {  # lista de acessibilidade sem os servicos de TIRAR
@@ -143,7 +167,7 @@ vigiar() {
     if echo "$lista" | grep -qx "$p"; then entrar "$p"
     elif neutro "$p" "$linha"; then :
     elif reabrir; then :
-    else devolver; curar; fi
+    else devolver; curar; garantir_lawnchair; fi
   done
 }
 

@@ -287,8 +287,10 @@ def pacote():
                 (obra / "res" / "drawable" / arquivo).write_text(xml, encoding="utf-8")
             relogios.append(nome)
             vetores += 1
-        elif pacote_ in icones_desenho.ICONES:
-            (obra / "res" / "drawable" / (nome + ".xml")).write_text(icones_desenho.vetor(pacote_), encoding="utf-8")
+        elif comp in icones_desenho.ICONES or pacote_ in icones_desenho.ICONES:
+            # 08/12/2026: chave por COMPONENTE vence (ex.: os atalhos web do Botoes, um icone para cada)
+            chave_icone = comp if comp in icones_desenho.ICONES else pacote_  # NAO usar "chave": e o .jks da assinatura
+            (obra / "res" / "drawable" / (nome + ".xml")).write_text(icones_desenho.vetor(chave_icone), encoding="utf-8")
             vetores += 1
         else:
             shutil.copyfile(UNIVO / arq, obra / "res" / "drawable-nodpi" / (nome + ".png"))

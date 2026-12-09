@@ -15,10 +15,14 @@
 //! Desde 01/12/2026 o vigia tambem grava o spool do univo-telemetria (src/spool.rs): 1 linha por minuto por medida
 //! (agregada) e os mesmos eventos de episodios.jsonl, em /data/local/tmp/univo-tel/spool, que o PC le pelo adb.
 //! Com root (su presente), mais as zonas termicas de /sys/class/thermal, uma vez por minuto.
+//! Desde 08/12/2026 (src/offline.rs) tambem as medidas que o PC le ao vivo (bateria, rede, Wi-Fi, tela, armazenamento,
+//! CPU, RAM, carga), 1 vez por minuto, para a telemetria seguir sem o PC; o PC nao conta duas vezes.
 
 mod leitura;
+mod offline;
 mod sistema;
 mod spool;
+mod toques;
 
 use spool::Det;
 
@@ -201,6 +205,15 @@ fn vigiar(args: &[String]) -> ExitCode {
     let mut sp = spool::pasta().and_then(|d| spool::Spool::novo(d, spool::TETO_TOTAL));
     let mut termico = Termico::novo();
     let mut ag = spool::Agregador::default();
+    // telemetria offline (08/12): as medidas que o PC le ao vivo, 1 vez por minuto no spool (A12M_OFFLINE=off desliga)
+    let mut off = (std::env::var("A12M_OFFLINE").as_deref() != Ok("off")).then(offline::Coletor::default);
+    // toques offline (08/12): celula 6x12 + tipo por app, sem coordenada; teclado/bloqueio = descartado (A12M_TOQUES=off desliga)
+    let placar = (std::env::var("A12M_TOQUES").as_deref() != Ok("off")).then(|| {
+        let p = std::sync::Arc::new(std::sync::Mutex::new(toques::Placar::default()));
+        toques::iniciar(p.clone());
+        p
+    });
+    let mut toques_gravados = Instant::now();
     evento(&mut sp, "a12m_vigia_ligado", &[
         ("intervalo_s", Det::N(calmo.as_secs() as f64)),
         ("tuneis", Det::N(tuneis_antes.len() as f64)),
@@ -299,6 +312,31 @@ fn vigiar(args: &[String]) -> ExitCode {
         let linhas = ag.amostra(agora_s(), &amostra, || termico.ler(&mut sp));
         if let Some(s) = sp.as_mut() {
             s.gravar(agora_s(), &linhas);
+        }
+        if let (Some(pl), Some(s)) = (placar.as_ref(), sp.as_mut()) {
+            if toques_gravados.elapsed() >= Duration::from_secs(60) {
+                toques_gravados = Instant::now();
+                let tirado = pl.lock().map(|mut p| p.tirar()).unwrap_or_default();
+                let ts = agora_s();
+                let mut l: Vec<String> = tirado.toques.iter().filter_map(|((app, cel, tipo), n)| spool::linha_evento(ts, "toques", &[
+                    ("app", Det::T(app.clone())), ("celula", Det::N(*cel as f64)), ("tipo", Det::T(tipo.to_string())), ("n", Det::N(*n as f64)),
+                ])).collect();
+                if tirado.descartados > 0 {
+                    l.extend(spool::linha_valor(ts, "a12m.toques.descartados", tirado.descartados as f64));
+                }
+                if !l.is_empty() {
+                    s.gravar(ts, &l);
+                }
+            }
+        }
+        if let (Some(c), Some(s)) = (off.as_mut(), sp.as_mut()) {
+            let t_off = Instant::now();
+            if c.na_hora(t_off) {
+                let f = offline::ler_fontes();
+                let ts = agora_s();
+                let l: Vec<String> = c.coletar(t_off, &f).iter().filter_map(|(k, v)| spool::linha_valor(ts, k, *v)).collect();
+                s.gravar(ts, &l);
+            }
         }
     }
 }

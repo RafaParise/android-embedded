@@ -398,10 +398,20 @@ ciclo() {
   fi
 }
 
+meu_pid_fora() { [ "$(cat "$RUN/laco.pid" 2>/dev/null)" = "$$" ] && rm -f "$RUN/laco.pid"; return 0; }
+
 laco() {
   local S
+  # 08/12: dois "saida laco" subiram no mesmo segundo (11:36:48) e os dois ficaram de pe (2x a CPU do guarda).
+  # A trava do sistema (flock) solta sozinha quando o processo morre: so a primeira copia segue.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$RUN/laco.trava"
+    flock -n 9 || { log "guarda ja de pe: a copia $$ saiu"; exit 0; }
+  fi
   echo $$ > "$RUN/laco.pid"
-  trap '[ -n "$S" ] && kill "$S" 2>/dev/null; rm -f "$RUN/laco.pid"; exit 0' TERM INT
+  renice -n 10 -p $$ >/dev/null 2>&1  # 08/12 "process lasso": laco de fundo cede a CPU ao app da tela (desfaz: apagar a linha)
+  # so apaga o laco.pid se for o seu (08/12: a copia extra, ao sair, apagou o pid do guarda bom e um 3o subiu)
+  trap '[ -n "$S" ] && kill "$S" 2>/dev/null; meu_pid_fora; exit 0' TERM INT
   log "guarda iniciado (pid $$, um teste a cada ${INTERVALO}s)"
   [ -f "$RUN/vigilia" ] && prende_vigilia
   while [ -f "$RUN/desejada" ]; do
@@ -409,7 +419,7 @@ laco() {
     sleep "$INTERVALO" & S=$!
     wait "$S"
   done
-  rm -f "$RUN/laco.pid"
+  meu_pid_fora
   log "guarda encerrado"
 }
 

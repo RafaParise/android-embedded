@@ -46,8 +46,29 @@ def baixar_arquivo(url, destino):
             f.write(bloco)
 
 
+# 08/12/2026: o index-v1.jar da F-Droid e assinado com SHA1withRSA e a politica de cripto do Fedora (Bazzite) recusa
+# SHA-1 em assinatura ("evp_pkey_ctx_set_md: invalid digest"). So ESTA chamada do openssl libera o SHA-1
+# (rh-allow-sha1-signatures, opcao do OpenSSL do Fedora); o resto da cadeia segue igual: impressao SHA-256 do
+# certificado oficial e o SHA-256 de cada APK conferido contra o indice.
+_CONF_SHA1 = "openssl_conf = o\n[o]\nalg_section = a\n[a]\nrh-allow-sha1-signatures = yes\n"
+
+
 def openssl(*args):
-    r = subprocess.run([OPENSSL, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if sys.platform == "win32":
+        r = subprocess.run([OPENSSL, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.returncode, (r.stdout + r.stderr).strip()
+    import os
+    import tempfile
+    # arquivo exclusivo (O_EXCL, modo 600) e apagado no fim: nome fixo no /tmp poderia ser trocado por outro usuario,
+    # e um OPENSSL_CONF alheio carrega modulos (revisao de seguranca de 08/12)
+    fd, conf = tempfile.mkstemp(prefix="fdroid-openssl-", suffix=".cnf")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(_CONF_SHA1)
+        r = subprocess.run([OPENSSL, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env={**os.environ, "OPENSSL_CONF": conf})
+    finally:
+        os.unlink(conf)
     return r.returncode, (r.stdout + r.stderr).strip()
 
 

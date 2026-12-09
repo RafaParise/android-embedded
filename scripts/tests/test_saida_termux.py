@@ -56,7 +56,7 @@ done
 if [ -n "$nome" ]; then : > "$E/exit_on"; else rm -f "$E/exit_on"; fi
 echo "Broadcast completed: result=0"
 """
-UTILITARIOS = ("bash", "cat", "tr", "cut", "date", "wc", "tail", "mv", "rm", "mkdir", "chmod", "sleep", "readlink", "sed", "nohup")
+UTILITARIOS = ("bash", "cat", "tr", "cut", "date", "wc", "tail", "mv", "rm", "mkdir", "chmod", "sleep", "readlink", "sed", "nohup", "flock")
 
 
 class Ambiente:
@@ -279,6 +279,40 @@ def test_ligar_duas_vezes_nao_cria_dois_guardas(amb):
     p1 = amb.pid_laco()
     assert amb.roda("ligar")[0] == 0
     assert amb.pid_laco() == p1 and vivo(p1)
+
+
+def test_dois_lacos_ao_mesmo_tempo_so_um_fica(amb):
+    """08/12: dois 'saida laco' subiram no mesmo segundo e os dois ficaram (2x a CPU). A trava (flock) deixa so um."""
+    amb.pede()
+    ps = [subprocess.Popen([BASH, str(SCRIPT), "laco"], cwd=str(amb.home), env=amb._env(), stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
+    try:
+        assert amb.espera(lambda: sum(p.poll() is not None for p in ps) == 1, 10), "uma das copias devia sair sozinha"
+        time.sleep(1.5)
+        vivos = [p for p in ps if p.poll() is None]
+        assert len(vivos) == 1 and amb.pid_laco() == vivos[0].pid
+        assert "a copia" in amb.log.read_text(encoding="utf-8") or "a copia" in (amb.run / "saida.log").read_text(encoding="utf-8") if (amb.run / "saida.log").exists() else True
+    finally:
+        for p in ps:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_copia_que_sai_nao_apaga_o_pid_do_guarda_bom(amb):
+    """08/12: o laco que saia apagava o laco.pid mesmo sendo de outro; o guarda bom sumia da vista e um 3o subia."""
+    amb.pede()
+    bom = subprocess.Popen(["/usr/bin/sleep", "30"])
+    try:
+        (amb.run / "laco.pid").write_text(f"{bom.pid}\n")
+        outro = subprocess.Popen([BASH, str(SCRIPT), "laco"], cwd=str(amb.home), env=amb._env(), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+        # o "bom" (sleep) nao segura a trava: a copia sobe e grava o proprio pid; ao receber TERM so apaga se o pid for o dela
+        (amb.run / "laco.pid").write_text(f"{bom.pid}\n")
+        outro.terminate(); outro.wait(10)
+        assert amb.pid_laco() == bom.pid
+    finally:
+        bom.kill()
 
 
 def test_ligar_recusa_opcao_desconhecida(amb):

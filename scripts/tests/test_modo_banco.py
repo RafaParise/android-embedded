@@ -25,6 +25,7 @@ echo "settings $*" >> {tmp}/chamadas
     (bin_ / "am").write_text(f"#!/bin/sh\necho \"am $*\" >> {tmp}/chamadas\n")
     (bin_ / "pidof").write_text(f"#!/bin/sh\n[ -f {tmp}/botoes_morto ] && exit 1\necho 1234\n")
     (bin_ / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (bin_ / "pm").write_text("#!/bin/sh\n[ -f %s/com_lawnchair ] || exit 1\necho package:/data/app/x/base.apk\n" % tmp)
     (bin_ / "getprop").write_text("#!/bin/sh\necho stopped\n")
     (bin_ / "magisk").write_text("#!/bin/sh\necho 'com.santander.app|com.santander.app'\necho 'br.gov.meugovbr|br.gov.meugovbr'\n")
     mod = tmp / "mod"
@@ -34,7 +35,7 @@ echo "settings $*" >> {tmp}/chamadas
         f.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_}:/usr/bin:/bin", "MODO_BANCO_DIR": str(mod),
            "MODO_BANCO_SALVO": str(tmp / "salvo"), "MODO_BANCO_LOG": str(tmp / "log"), "MODO_BANCO_ADB": str(tmp / "adb"),
-           "MODO_BANCO_SPOOL": str(tmp / "spool")}
+           "MODO_BANCO_SPOOL": str(tmp / "spool"), "MODO_BANCO_ATRASO": "0"}
     (tmp / "spool").mkdir(exist_ok=True)
     p = subprocess.Popen(["/bin/sh", str(SCRIPT), "vigiar-entrada"], stdin=subprocess.PIPE, env=env)
     p.communicate(entrada.encode(), timeout=30)
@@ -142,3 +143,41 @@ def test_antifraude_que_morre_ao_abrir_e_reaberto_uma_vez_sem_adb(tmp_path):
     _, cham = rodar(tmp_path, abre + launcher + launcher, f"{BOT}")
     assert cham.count("monkey -p br.com.bradesco.next") == 1          # reabriu uma vez so
     assert cham.count("adb_enabled 1") == 1                           # e no 2o launcher devolveu o ADB
+
+
+def test_lawnchair_sai_no_banco_e_volta_ao_sair(tmp_path):
+    """08/12/2026: o servico do Lawnchair (dois toques = desligar a tela) tambem sai no banco e volta na lista devolvida."""
+    lawn = "app.lawnchair/app.lawnchair.LawnchairAccessibilityService"
+    acess, _ = rodar(tmp_path, "[0,1,2,com.mercadopago.wallet/.Main]\n", f"{BOT}:{lawn}")
+    assert lawn not in acess and BOT not in acess
+    acess, _ = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", acess)
+    assert acess == f"{BOT}:{lawn}"
+
+
+def test_lawnchair_tirado_por_force_stop_volta_quando_a_tela_inicial_aparece(tmp_path):
+    """08/12/2026: o Android tira da lista o servico de um app forcado a parar; fora do banco ele volta sozinho."""
+    lawn = "app.lawnchair/app.lawnchair.LawnchairAccessibilityService"
+    (tmp_path / "com_lawnchair").write_text("")
+    acess, _ = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", BOT)
+    assert acess == f"{BOT}:{lawn}"
+    assert "app.lawnchair estava fora" in (tmp_path / "log").read_text()
+
+
+def test_lawnchair_nao_volta_no_meio_do_banco(tmp_path):
+    lawn = "app.lawnchair/app.lawnchair.LawnchairAccessibilityService"
+    (tmp_path / "com_lawnchair").write_text("")
+    acess, _ = rodar(tmp_path, "[0,1,2,com.mercadopago.wallet/.Main]\n", BOT)
+    assert lawn not in acess
+
+
+def test_sem_lawnchair_instalado_nao_inventa_servico(tmp_path):
+    acess, _ = rodar(tmp_path, "[0,3,4,com.outro.launcher/.L]\n", BOT)
+    assert acess == BOT
+
+
+def test_botoes_tirado_por_force_stop_volta(tmp_path):
+    """08/12/2026: "forcar parada" no Botoes tira o servico da lista; fora do banco ele volta sozinho."""
+    lawn = "app.lawnchair/app.lawnchair.LawnchairAccessibilityService"
+    (tmp_path / "com_lawnchair").write_text("")
+    acess, _ = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", lawn)
+    assert acess == f"{lawn}:{BOT}"

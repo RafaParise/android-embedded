@@ -1,0 +1,6 @@
+id=a12-maximo
+name=A12 maximo (brilho de sol e som +5 dB)
+version=1.0
+versionCode=1
+author=Rafael Parise (Android Embeeded)
+description=Barra no maximo = painel em 306 (modo sol); corta com bateria >= 44 C. Alto-falante +5 dB com o limitador do amplificador ligado. Pedido do Rafael, 08/12/2026.

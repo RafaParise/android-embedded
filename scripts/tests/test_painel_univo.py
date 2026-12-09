@@ -30,21 +30,21 @@ def test_manifesto_registra_widget_e_servico_protegido():
 
 def test_recursos_do_widget_existem_e_casam_com_o_codigo():
     prov = ler(APP / "res" / "xml" / "painel_widget.xml")
-    assert "@layout/painel_widget" in prov and 'targetCellWidth="4"' in prov
+    assert "@layout/painel_pagina" in prov and 'targetCellWidth="4"' in prov  # 08/12: página fixa, sem lista
     pagina = ler(APP / "res" / "layout" / "painel_pagina.xml")
     for vid in ("raiz", "titulo", "sub", "grafico", "linha1", "linha2"):
         assert f'@+id/{vid}"' in pagina
         assert f"R.id.{vid}" in ler(SRC / "Painel.java")
-    assert '@+id/lista"' in ler(APP / "res" / "layout" / "painel_widget.xml")
     # preto e azul do celular (memoria/ESTETICA-APPS.md)
     assert "#0078D4" in pagina and "#000000" in pagina
 
 
-def test_sete_paginas_com_o_que_o_rafael_pediu():
+def test_paginas_com_o_que_o_rafael_pediu():
     p = ler(SRC / "Painel.java")
     titulos = re.search(r"TITULOS = \{([^}]*)\}", p).group(1)
-    for t in ("AGORA", "CPU", "MEMÓRIA", "BATERIA", "REDE", "ARENA", "APARELHO"):
+    for t in ("AGORA", "CPU", "MEMÓRIA", "BATERIA", "REDE", "APARELHO"):
         assert f'"{t}"' in titulos
+    assert '"ARENA"' not in titulos  # 08/12/2026: "não precisa mostrar informações do ARENA"
     leitura = ler(SRC / "Leitura.java")
     for campo in ("ramLivreMb", "bateriaC", "uso", "apC", "mhzAgora", "arenaConsoles", "controles", "wifiDbm"):
         assert campo in leitura
@@ -52,7 +52,7 @@ def test_sete_paginas_com_o_que_o_rafael_pediu():
 
 def test_laco_so_com_tela_acesa_e_parado_ao_destruir():
     w = ler(SRC / "PainelWidget.java")
-    assert "isInteractive()" in w and "INTERVALO_MS = 5000" in w
+    assert "isInteractive()" in w and "INTERVALO_MS = 2000" in w  # 08/12: rede em tempo real
     s = ler(SRC / "Servico.java")
     assert "PainelWidget.iniciar(" in s and "PainelWidget.parar(principal)" in s
 
@@ -137,3 +137,43 @@ def test_espaco_quase_cheio_avisa_e_aponta_os_videos_do_open_camera(tmp_path):
 def test_espaco_folgado_tira_o_aviso_e_fica_quieto(tmp_path):
     saida, notif, removida = _roda_espaco(tmp_path, 9000000, 3)   # ~8,6 GB
     assert saida == "" and not notif.exists() and "a12-espaco" in removida.read_text()
+
+
+def test_widget_sem_toque_e_com_rede_em_tempo_real():
+    """08/12/2026: o toque trocava a página e roubava os dois toques do Lawnchair; rede e sinal em tempo real."""
+    p = ler(SRC / "Painel.java")
+    assert "setOnClickFillInIntent" not in p
+    w = ler(SRC / "PainelWidget.java")
+    montar = w[w.index("static RemoteViews montar(Context c, int id) {"):]
+    montar = montar[:montar.index("}") + 1]
+    assert "Painel.pagina(" in montar and "setPendingIntentTemplate" not in montar
+    l = ler(SRC / "Leitura.java")
+    assert "TrafficStats.getTotalRxBytes()" in l and "getSignalStrength()" in l and "vpn ? 2 : 1" in l
+    assert "trafego(l)" in p and "sinais(d, l)" in p
+
+
+def test_trava_sai_com_a_cortina_e_nao_grava_titulos():
+    """08/12/2026: a trava tapava a cortina na tela de bloqueio; agora sai da frente. Os títulos do painel trazem pedaços
+    das notificações: só são comparados, nunca gravados em log ou arquivo."""
+    s = ler(SRC / "Servico.java")
+    corpo = s[s.index("public void onAccessibilityEvent"):]
+    corpo = corpo[:corpo.index("\n    }\n")]
+    assert "getText()" in corpo and "trava.cortina(" in corpo
+    assert "Log." not in corpo and "Anotar" not in corpo
+    t = ler(SRC / "TravaToque.java")
+    assert "static Boolean cortinaPeloTitulo" in t and "aba de notifica" in t and "tela de bloqueio" in t
+    assert "mostrar(false)" in t  # a volta pela cortina nao conta para a saida de emergencia
+
+
+def test_manifesto_igual_ao_gerador(tmp_path):
+    """08/12/2026: o construir.py NAO regenera o manifesto; os botoes Trava e GPS ficaram de fora do APK sem ninguem
+    ver. O AndroidManifest.xml do repositorio tem que ser exatamente o que o gerar_manifesto.py escreve."""
+    import runpy, sys
+    saida = tmp_path / "AndroidManifest.xml"
+    antigo = sys.argv
+    sys.argv = ["gerar_manifesto.py", str(saida)]
+    try:
+        runpy.run_path(str(APP / "gerar_manifesto.py"), run_name="__main__")
+    finally:
+        sys.argv = antigo
+    assert saida.read_text(encoding="utf-8") == ler(APP / "AndroidManifest.xml"), "rode: python3 apps/botoes/gerar_manifesto.py apps/botoes/AndroidManifest.xml"

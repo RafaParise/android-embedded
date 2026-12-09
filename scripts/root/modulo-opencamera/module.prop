@@ -1,0 +1,6 @@
+id=a12-opencamera
+name=A12 Open Camera como camera do sistema
+version=v1.0
+versionCode=1
+author=android-embeeded
+description=Open Camera em /system/app (sem gravar a particao): no Android 11+ so camera do sistema atende "tirar foto" (IMAGE_CAPTURE) dos outros apps; a Samsung foi removida.

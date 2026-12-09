@@ -617,6 +617,36 @@ apagar` (o adb respeita a variável) ou `adb -s 10.0.10.50:5555 ...`.
 - Aplicar: `termux-reload-settings` COM A TELA DO TERMUX ABERTA (em segundo plano ele ignora).
 - Desfazer: copiar de volta `~/.termux/antes-20261203/termux.properties`, apagar `~/.termux/font.ttf` e recarregar.
 
+## Depuração ADB automática e máximo de brilho/som (08/12/2026)
+- `adb-auto` (serviço do usuário no PC, `parise-linux/systemd/adb-auto.service` -> `scripts/adb-auto.py`): a cada 30 s
+  `adb-remoto.py garantir --manter-viva` (cabo > DMZ > rede local > gateway > Tailscale; só o A12 de verdade; conexão viva
+  NUNCA é trocada; o cabo sempre manda). Provado: derrubada às 18:40:13, de volta às 18:40:41. Pausar: `touch
+  ~/.cache/adb-auto.pausa`. Registro: `~/.local/state/adb-auto.log`. O `adb forward` da 8022 cai junto quando o adb
+  reconecta: refazer antes do ssh do Termux.
+- Módulo `a12-maximo` (`scripts/root/modulo-maximo`): barra de brilho no máximo (255) = painel 306 ("modo sol", potência
+  254 contra 211); bateria >= 44 °C corta, volta abaixo de 42 °C. Alto-falante: amplificador SMA1303, "Speaker Volume"
+  118 (-1 dB) -> 130 (+5 dB) com o "Comp/Limiter" ligado ANTES; teto do módulo 150 (+15 dB). Ajuste/desliga:
+  `/data/adb/a12-maximo/brilho` e `/som` (número ou off). O amixer vem do Termux (`alsa-utils`). Volume seguro do Android
+  já estava desligado; o ganho digital da MediaTek termina em 0 dB (subir só distorce) e o analógico não é usado
+  (SPK_PATH_NO_ANA).
+- 08/12 ~19:00: som em 150 (+15 dB, pedido do Rafael). Tela de bloqueio na horizontal: o One UI IGNORA
+  `lockscreen.rot_override` (testado e desfeito). A trava de toque sai da frente quando a cortina abre na tela de bloqueio.
+
+## Todo app na tela principal e com ícone próprio (regra do Rafael, 08/12/2026)
+## Todo app na tela principal e com ícone próprio (regra do Rafael, 08/12/2026)
+- Regra: NENHUM app oculto; todo app da gaveta fica nas páginas da tela principal (Lawnchair) com ícone do pacote Univo.
+- Conferir: lista da gaveta (`cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER`)
+  contra o banco do Lawnchair (`launcher_*.db`, tabela favorites; root, copiar com o -wal). 08/12: 88 de 88.
+- O Ordem-A-Z (módulo a12-alfabetico) só REORDENA e tira o desinstalado: app novo NÃO entra sozinho. Para pôr: inserir a
+  linha em favorites numa célula livre de tela SEM widget (widget cobre células: o Lawnchair apaga um dos dois), com o
+  Lawnchair parado no instante de devolver o banco, e depois o Ordem-A-Z.
+- 08/12 conserto do ordenar.sh: o Android reabre a tela inicial logo após o force-stop; o Lawnchair aberto regravava a
+  posição antiga de item novo ("Item position overlap" no logcat e o item sumia). Agora force-stop antes E depois de
+  gravar. Prova: reiniciar o Lawnchair e recontar (87/87).
+- Ícone de app novo: desenho em `scripts/icones_desenho.py` (ICONES) -> `icones-univo.py exportar`, `gerar`, `pacote` ->
+  `adb install -r diagnostico/icones-Univo/icones-Univo.apk` -> apagar `app_icons.db*` do Lawnchair (root) e reabrir.
+  08/12: OpenDocument Reader, Collabora, KeePassDX, Bitwarden, Shelter, Chip SIM e GPSTest desenhados (88 em vetor).
+
 ## Ícones do pacote em vetor (03/12/2026)
 - `scripts/icones_desenho.py` desenha cada ícone por código; `vetor()` gera o VectorDrawable (nítido no tamanho do launcher;
   o PNG de 192 px borrava). `python3 scripts/icones-univo.py exportar && ... gerar && ... pacote` e `adb install -r`.
@@ -775,6 +805,8 @@ Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
 - Cofre de senhas: `cofre estado|ligar|desligar|endereco|copia` (memoria/COFRE-SENHAS.md). Nunca ler senha.
 
 ## Vídeos e músicas: a IA "vê" vídeos (07/12/2026)
+- SÓ NO CELULAR (sem o PC) é o padrão desde 08/12: siga "Músicas e textos de vídeos/áudios NO PRÓPRIO CELULAR"
+  (songrec + tesseract + python-docx no Termux). A ação do PC abaixo é a reserva, só se o Rafael pedir o PC.
 - Pedido no celular: ação `pc-midia-seal` (ponte) -> o PC traz os vídeos novos de Download/Seal, reconhece as músicas
   (SongRec), lê o texto da tela e manda `musicas-seal.txt` ao app Univo e ao Download. Leva alguns minutos.
 - No PC: `python3 scripts/midia/midia.py analisar PASTA [--fala]` -> relatorio.txt, relatorio.json, musicas.txt.
@@ -792,6 +824,60 @@ Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
   Cópias iguais viram uma nota; cada nota é conferida no cofre e só com APAGAR digitado as cópias somem (shred).
   Senhas do Edge: `--edge ARQ.csv` (ele exporta). Cofre recusou o login? Olhar `~/cofre/logs/vaultwarden.log` no A12
   (07/12: era um PONTO no fim do e-mail). O Univo nunca lê nem digita a senha mestra.
+
+## Documentos, e-mail, WhatsApp isolado e bancos (08/12/2026)
+- DOCUMENTOS (código aberto): abrir qualquer um = OpenDocument Reader (`at.tomtasche.reader`, F-Droid, leve: docx, xlsx,
+  pptx, odt, ods, odp, pdf, rtf, csv); editar Word/Excel/PowerPoint = Collabora Office (`com.collabora.libreoffice`,
+  LibreOffice para Android, repositório F-Droid próprio da Collabora já adicionado no app F-Droid, atualiza sozinho).
+  PDF também no MJ PDF Reader. Na 1ª vez que abrir um arquivo, escolha o app e "Sempre". O Word não está instalado.
+- E-MAIL: Thunderbird (`net.thunderbird.android`) com o Gmail ("Entrar com Google", login do Rafael). A conta SEDUC
+  BLOQUEIA apps de fora (AADSTS7000112; não contornar): fica no Outlook Web pelo Fennec (ícone na tela inicial). Depois
+  que ele confirmar os dois: `lote-pacotes.py FOSS-email` (desativa Gmail e Outlook; hoje "não aplicável").
+- PERFIL DE TRABALHO IMPOSSÍVEL NESTE A12 (08/12 17:22, provado): com o Knox queimado (bootloader aberto) o sistema da
+  Samsung RECUSA criar perfil: o Shelter dá "A configuração falhou" e o log mostra `DevicePolicyManager: Failed in device
+  integrity check` (precondição 20); `pm create-user --profileOf 0 --managed` também falha ("couldn't create User").
+  Não há conserto sem travar o bootloader. Logo: Shelter, Island, Insular e Pasta Segura NÃO servem; o plano abaixo
+  (WhatsApp isolado e Vivo no perfil) está SUSPENSO. Não tentar de novo.
+- WHATSAPP ISOLADO (escolha do Rafael 08/12): Shelter 1.9.1 instalado (perfil separado, F-Droid). Passos COM ele (conta):
+  backup no app (Configurações > Conversas > Backup) -> Shelter: criar o perfil -> clonar o WhatsApp Business para o
+  perfil -> abrir a cópia, registrar o número (código SMS que ELE digita) e restaurar o backup -> conferir as conversas
+  e religar o WhatsApp Web do PC -> só então tirar o do perfil principal. Último backup local: 08/12 02:00.
+- BANCOS (escolha: o que é livre), feito em 08/12: (1) impressão do Play Integrity Fork trocada (Pixel 9 Canary,
+  `autopif4.sh`; a antiga em `custom.pif.prop.antes-0812`); (2) NeoZygisk v2.4 no lugar do Zygisk do Magisk (zygisk=0,
+  DenyList aplicada; confere: `pidof zygiskd64`; volta: apagar /data/adb/modules/zygisksu e zygisk=1, reiniciar);
+  (3) APP DO MAGISK DESINSTALADO: o Magisk 31.1 TIROU a função "ocultar o app" (notas oficiais da v31.1) e recomenda
+  desinstalar o app depois de configurar; o root segue (permissões dadas antes, sem pergunta). Para mexer no Magisk ou
+  instalar o liberar-root-60min.zip: `adb install ~/Backups/A12-magisk/Magisk-v31.1-app.apk` (sem root), usar, e
+  `adb shell pm uninstall com.topjohnwu.magisk`. Fora (recusado no plano do root): TrickyStore, keybox, Shamiko.
+  Vivo pelo navegador se o app seguir recusando.
+
+## Músicas e textos de vídeos/áudios NO PRÓPRIO CELULAR (univo-core sozinho, 08/12/2026)
+Pedido do Rafael: analisar os vídeos de `/storage/1A2B-3C4D/Download/Seal` (músicas no áudio e nomes escritos na tela) e
+entregar a lista para baixar em Word no Univo Chat. Em 07/12 o univo-core respondeu "não consigo" por falta de ferramenta;
+desde 08/12 o Termux TEM tudo (testado pelo Claude no A12):
+- `ffmpeg`/`ffprobe`; `tesseract` 5.5.5 com `eng` e `por` (OCR); `songrec` 0.8.4 (reconhece música como o Shazam, livre,
+  precisa de internet); `python-docx` (Word). Faltou algo? `pkg install NOME` / `pip install NOME` e anote aqui.
+Método, por vídeo (testado):
+1. ÁUDIO em trechos: `ffprobe -v error -show_entries format=duration -of csv=p=0 VIDEO`; para cada início 0, 15, 30...
+   (no máximo 12 trechos): `ffmpeg -v error -ss INICIO -t 12 -i VIDEO -vn -ac 1 -ar 16000 /tmp/t.wav` e
+   `songrec audio-file-to-recognized-song /tmp/t.wav` -> JSON: `track.subtitle` = artista, `track.title` = música. Sem
+   `track` (ou linha "ERROR ... Received response") = esse trecho não casou (normal em mix de DJ): siga para o próximo.
+   Espere ~1 s entre chamadas (o Shazam limita). Ex. real: "Turn Up the Speakers (Radio Edit)".
+2. TEXTO na tela: `ffmpeg -v error -i VIDEO -vf fps=1/3 /tmp/q%03d.png` e `tesseract QUADRO - -l eng+por`; guarde linhas
+   com " - ", "–", "feat", "song", "música". OCR erra: marque como "conferir".
+3. JUNTAR: "Artista - Música", sem repetir (compare em minúsculas e sem acento), com o vídeo de origem e a fonte
+   (áudio = certo; tela = conferir). Vídeo sem nada: liste no fim.
+4. WORD com python-docx: título, data, tabela (nº, artista, música, vídeo, fonte) e a lista dos vídeos sem acerto.
+TRABALHO LONGO (45 vídeos ~ 30 min; o pedido do chat corta em 15 min): escreva UM script .py na pasta de trabalho, rode
+`nohup python3 script.py > log.txt 2>&1 &`, responda logo ao Rafael que começou e quanto deve levar, e no fim o PRÓPRIO
+script entrega: `~/bin/univo-chat entregar ARQUIVO.docx "Músicas dos vídeos do Seal: N encontradas"` (conversa "Do Termux").
+Gabarito: o PC achou 71 músicas em 45 vídeos em 07/12 (`/storage/emulated/0/Download/musicas-seal.txt`, memória INTERNA; os vídeos estão no CARTÃO): compare e diga a diferença.
+NÃO: dizer "não consigo" sem rodar os comandos acima; escrever pacote de instruções para o Claude em vez de fazer.
+TERMUX NÃO TEM /tmp: arquivo temporário vai em `$TMPDIR` (= `$PREFIX/tmp`) ou na pasta de trabalho. Teste o script em 1
+vídeo antes de rodar os 45; conte as falhas (nunca `except: pass` mudo) e, com 0 resultados, PARE e diga o erro em vez de
+entregar documento vazio.
+Gabarito: uma música por linha, 'Artista - Título' (sem TAB); compare pelo título (depois do último ' - '), normalizado.
+Segundo plano: `nohup python -u script.py > log.txt 2>&1 &`, PID por `pgrep -af script`, e `tail log.txt` 1 min depois.
 
 ## TV Philco sem fio e gerente do cartão: consertos de 08/12/2026
 - TV travando ~0,2 s a cada segundo: o vigia do `tv-sem-fio.py` consultava o KWin (`kscreen-doctor`) a cada segundo.
@@ -820,3 +906,74 @@ Fatos (o Rafael pode perguntar "meu e-mail/.gov parou", "como logo o .gov"):
 - `ia` (ou `univo`) abre SEMPRE o Univo (univo-core): nuvem do PC -> OmniRoute do celular -> PC -> modelo do celular.
   O OpenCode (tela preta) só abre com `ia glm`, de propósito.
 - Arquivo para baixar no chat: `univo-chat entregar ARQ "texto"`. Pedido ao Claude do PC: `caixa pedido "titulo"`.
+
+## Apps de governo e da SEDUC no A12 com root (teste de 08/12/2026 ~21:26)
+- Bloqueados pelo Play Integrity (bootloader aberto; esconder o root foi recusado no ROOT-PLANO): **Sala do Futuro
+  Professor** ("exige a certificação pelo Play Protect") e **gov.br** ("Feche outros apps": vê apps fora da Play Store).
+  Os dois foram DESINSTALADOS a pedido do Rafael (voltam pela Play, mas não abrem). 21:36: a Sala do Futuro Professor foi REINSTALADA a pedido dele (o Ordoc precisa dela; segue sem abrir no A12). O gov.br segue fora. A verificação em duas etapas do gov.br
+  já tinha sido desligada pelo formulário, então tirar o app não cortou vínculo nenhum.
+- Abrem: **Sala do Futuro** (app geral; "Sou Servidor – acesso via gov.br" abre o login oficial sso.acesso.gov.br numa aba
+  do navegador: funciona; CONFIRMADO pelo Rafael em 08/12 ~21:35: entrou na área de professor pelo app e pelo navegador), SED, Carteira de Trabalho Digital, CNH do Brasil. SouSP: inconclusivo (carregando).
+- Sem o app gov.br, o "Entrar com gov.br" dos outros apps cai no navegador (que não checa integridade).
+- Nível ouro do gov.br: só pelo reconhecimento facial NO APP (bases TSE ou CIN) ou certificado digital. Plano: Positivo da
+  escola uma vez (Aumentar nível > facial; depois Sair, desinstalar, limpar). Pelo PC: login normal no navegador.
+- Meu INSS: pelo navegador (meu.inss.gov.br, login gov.br) no PC ou no celular; o app não foi testado (não instalado).
+
+## Receitas de 08/12/2026 (noite) para o Univo fazer sozinho
+### Ícone de app igual ao logo, em pixel e por código
+1. Original: `python3 scripts/icones-univo.py exportar` (copia de cada app para `diagnostico/icones-Univo/originais/`).
+2. Ver o original grande (PIL, 240 px) e o desenho atual (`icones_desenho.png(pacote, escala=10)`), lado a lado.
+3. Rascunho: reduzir o logo a 20x20 e trocar cada cor pela mais próxima da paleta (a azul, b branco, c cinza, p preto).
+   O rascunho é só REFERÊNCIA: o ícone final é a matriz/desenho escrito em `ICONES` (regra: nada de imagem).
+4. Limpar à mão, renderizar de novo e OLHAR. Se não lê (ex.: aperto de mão em 20 px), simplificar a forma.
+5. `icones-univo.py gerar` + `pacote` + `adb install -r diagnostico/icones-Univo/icones-Univo.apk`; com root:
+   `am force-stop app.lawnchair; rm -f .../databases/app_icons.db*` (o `find -delete` do celular NÃO apaga); reabrir a
+   tela inicial e CONFERIR a acessibilidade aos 3, 5 e 7 s (o force-stop tira o serviço do Lawnchair).
+6. Pacote com mais de um app (atalhos do Botões): a chave em ICONES pode ser o COMPONENTE (`pacote/classe`).
+### App novo na tela inicial
+- `python3 scripts/root/lawnchair-alfabetico.py --incluir-faltando` (simulação) e `--aplicar` (root; copia o banco antes).
+  Pacotes em `VARIOS` (br.kit.botoes) contam por componente: cada atalho é um app.
+### Site como app (Outlook web, OneDrive web)
+- activity-alias no `apps/botoes/gerar_manifesto.py` apontando para `.Web`, com `<meta-data android:name="url">` (só
+  https). O Botões segue sem permissão de internet: só entrega o endereço ao navegador (Fennec).
+### Trocar app da Google/Microsoft por livre
+- Lote em `scripts/lotes-bloatware.json` com `substitutos`; `lote-pacotes.py LOTE` (simulação), `--aplicar` (desativa),
+  e `--remover` só depois que o Rafael confirmar o substituto funcionando. 08/12: FOSS-email (Gmail -> Thunderbird,
+  Outlook -> Outlook web) e FOSS-nuvem (Drive -> Round Sync, OneDrive -> OneDrive web) DESATIVADOS; remover depois do OK.
+- Round Sync (F-Droid `de.felixnuesse.extract`): o F-Droid publica UM APK por processador (versionCode 416 armeabi-v7a,
+  417 arm64-v8a, 418 x86, 419 x86_64): no A12 vale o de arm64-v8a (`unzip -l` mostra `lib/<abi>/`). Conferir a
+  assinatura com `apksigner verify --print-certs` antes de instalar.
+- SEDUC bloqueia cliente de fora (AADSTS7000112): conta @prof/@professor só no Outlook web; não contornar.
+### Ordem-A-Z e modo banco (Mercado Pago, apps de governo)
+- O módulo não ordena com o modo banco ativo (`/data/adb/a12-modo-banco.acess` existe); com ele ativo, o Lawnchair vai
+  para a lista GUARDADA (nunca a viva: o banco veria o serviço); só volta para a tela inicial se ela já estava na frente.
+- Trocar `ordenar.sh`/`service.sh` do módulo: o `service.sh` de pé guarda o código velho na memória: parar pelo PID
+  (argv conferido: `busybox|sh|.../service.sh`) e subir de novo com `setsid nohup /debug_ramdisk/.magisk/busybox/busybox sh`.
+- `Ordenar.java` -> `ordenar.dex`: `javac --release 11 -cp android-31/android.jar` + `d8 --min-api 30`; conferir sha256.
+### Achar processo sem achar a si mesmo
+- Nunca `grep` no texto do próprio comando: comparar o argv exato (`tr '\0' '|' < /proc/PID/cmdline`) com um padrão que
+  o seu próprio comando não contém. 08/12: duas vezes o "achado" era o próprio comando de busca.
+
+## Atalho que abre um site no navegador do Ordoc (08/12/2026)
+- Ordoc aceita `am start -a android.intent.action.VIEW -d ordoc://portal/outlook` (também `onedrive` e `drive`); outro
+  nome é ignorado. Atalho na tela: activity-alias do Botões (`gerar_manifesto.py`, meta-data `url` = ordoc://portal/X e
+  `web` = https de reserva) + ícone com chave de COMPONENTE em `icones_desenho.py` + `lawnchair-alfabetico.py
+  --incluir-faltando --aplicar` (root) + limpar `app_icons.db` + conferir a acessibilidade aos 3/5/7 s.
+- Portal novo no Ordoc: acrescentar em `ATALHOS_PORTAL` (MainActivity.kt) com os MESMOS endereço e domínios do Rust e
+  compilar `ferramentas/compilar-linux.sh apk` (mesma chave d44ed9b3).
+
+## Passar o histórico do Fennec para o Cromite (root, 08/12/2026)
+1. Copiar `files/places.sqlite*` do Fennec e `app_chrome/Default/History` do Cromite (Cromite parado: force-stop).
+2. Guardar a cópia de antes. Inserir em `urls` e `visits`: tempo do Chrome = microssegundos desde 1601 = tempo do
+   Firefox + 11644473600·10^6; `transition` 0x30000000 (link, início e fim de cadeia); só http/https.
+3. `pragma integrity_check` = ok; devolver com `cat >` (mantém o arquivo), `chown` do app, `chmod 600`, `restorecon`.
+4. Abrir o Cromite e contar de novo (não pode encolher). Senhas do Fennec NÃO saem por arquivo (cifradas pela chave
+   do aparelho): o Rafael abre Senhas salvas (digital) e guarda no Bitwarden.
+
+## App Android 100% Rust, sem Java nem Gradle (Univo Injeção, 08/12/2026)
+- Manifesto com `android:hasCode="false"` e a atividade `android.app.NativeActivity` (meta-data `android.app.lib_name`).
+- Crate `cdylib` com `android-activity` (feature `native-activity`) + `ndk`; `#[no_mangle] fn android_main(app)`.
+- Desenho em software: quadro de pixels → `NativeWindow::lock` (RGBA_8888 = u32 0xAABBGGRR) só quando muda; escala pela
+  ALTURA da janela (a densidade do A12 veio errada) e só na `content_rect()` (a barra de navegação cobria a tela).
+- APK: `aapt2 link` (só o manifesto) + `lib/arm64-v8a/*.so` sem compressão + zipalign + apksigner
+  (`~/Projetos/carro-diag/ferramentas/apk.sh instalar`). Testar as telas no PC antes: `cargo run --example foto`.

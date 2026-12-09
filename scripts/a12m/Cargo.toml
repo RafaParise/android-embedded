@@ -1,6 +1,6 @@
 [package]
 name = "a12m"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Sensor nativo do Galaxy A12: status de uma chamada e vigia de episodios de pressao (so le; nao muda ajuste nenhum)"
 publish = false

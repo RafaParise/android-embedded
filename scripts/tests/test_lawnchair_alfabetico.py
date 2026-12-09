@@ -53,3 +53,28 @@ def test_faltando_so_app_ativo_fora_da_tela():
     novos = m.faltando(indice, [it("a.a")], ativos={"a.a", "b.b", "app.lawnchair"})
     assert [t for t, _ in novos] == ["Be"]
     assert "component=b.b/b.b.X;" in novos[0][1]
+
+
+def test_atalhos_do_botoes_contam_como_apps_diferentes():
+    """08/12: Outlook web e OneDrive web sao do mesmo pacote (br.kit.botoes) e os dois ficam na tela."""
+    ow = "#Intent;component=br.kit.botoes/br.kit.botoes.WebOutlook;end"
+    od = "#Intent;component=br.kit.botoes/br.kit.botoes.WebOneDrive;end"
+    pos, fora = m.organizar([(1, "Outlook web", ow), (2, "OneDrive web", od), (3, "Outlook web", ow)], 4, 5)
+    assert fora == [3] and {p[0] for p in pos} == {1, 2}, "o repetido de verdade ainda sai"
+    indice = ("br.kit.botoes/br.kit.botoes.WebOutlook\to.png\tOutlook web\n"
+              "br.kit.botoes/br.kit.botoes.WebOneDrive\td.png\tOneDrive web\n")
+    novos = m.faltando(indice, [ow], ativos={"br.kit.botoes"})
+    assert [t for t, _ in novos] == ["OneDrive web"]
+    # outro pacote com dois atalhos de abertura continua com um so
+    dois = "a.a/a.a.Main\ta.png\tA\na.a/a.a.Config\tb.png\tA config\n"
+    assert [t for t, _ in m.faltando(dois, [], ativos={"a.a"})] == ["A"]
+
+
+def test_faltando_casa_componente_curto_do_lawnchair():
+    # 08/12/2026: o Lawnchair grava component=br.kit.botoes/.WebOutlook e o indice traz o nome longo; antes o atalho
+    # entrava DUAS vezes na tela
+    na_tela = ["#Intent;action=android.intent.action.MAIN;package=br.kit.botoes;component=br.kit.botoes/.WebOutlook;end"]
+    indice = ("br.kit.botoes/br.kit.botoes.WebOutlook\to.png\tOutlook web\n"
+              "br.kit.botoes/br.kit.botoes.WebDrive\td.png\tGoogle Drive web\n")
+    novos = m.faltando(indice, na_tela, {"br.kit.botoes"})
+    assert [t for t, _ in novos] == ["Google Drive web"]

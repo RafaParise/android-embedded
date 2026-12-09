@@ -147,3 +147,34 @@ Fontes:
   texto 7x cfp (15%) -> groq 120b, groq 20b, depois cfp; aulas e rapido -> groq 120b primeiro (100% no uso real).
 - **Telemetria:** fonte nova `pc.ia` (univo-telemetria): "IA: o provedor X falhou N de M chamadas (HTTP 403: acesso
   negado...)" no resumo do começo de sessão.
+
+## "Wise Memory Optimizer / Process Lasso / unpark" no A12: medida de 08/12/2026 ~19:45–20:05 (pedido do Rafael)
+[Certo: CPU por processo = utime+stime+cutime+cstime do /proc em 2 fotos de 120 s, como root; tela acesa nas duas rodadas]
+- **Limpador de RAM (estilo Wise Memory Optimizer): REJEITADO.** No Android ele mata apps guardados, que reabrem a frio
+  (mais CPU e bateria). A RAM não aperta (PSI de memória ~0; seção de 08/12 01:05). Nenhum app FOSS desse tipo dá ganho.
+- **Unpark:** os 8 núcleos estão sempre ligados (`/sys/devices/system/cpu/online` = 0-7; PPM da MTK ligado, sem núcleo
+  desligado). Nada a soltar. O cpuset `background` já usa o cluster lento (4-7) e o `top-app` usa todos.
+- **Carga média 21 engana:** são 19 threads do kernel paradas em D (TEEGRIS/tz_worker, ccci do modem), sem gastar CPU.
+  A medida certa é a pressão de CPU: `some avg10` 0,4%, avg300 1,1%.
+- **Ganho real = tirar desperdício dos NOSSOS laços** (antes -> depois, % de 1 núcleo):
+  - `a12-maximo` (brilho/som): 8,7 -> 3,2 (read do shell em vez de cat/tr por segundo; config a cada 30 s; tela apagada 3 s).
+  - `saida laco` (guarda da VPN): 11,2 -> 5,4 (rodava DUPLICADO desde 11:36; trava flock + o laço que sai só apaga o próprio pid).
+  - vigia esquecido no Termux (`while pgrep -f analisar_seal_v3`, nunca terminava: o pgrep achava o próprio comando): removido.
+  - Total: ~12% de um núcleo livres o tempo todo, mais o que o system_server deixa de atender.
+- **"Process Lasso" (prioridade):** `renice 10` no guarda da VPN, no vigia da TV e no coletor do painel (cedem a CPU ao app da
+  tela quando há pico). Com a pressão de CPU em 0,5%, o efeito no dia a dia é pequeno [Provável]; é barato e se desfaz
+  apagando a linha. Afinidade/cpuset dos laços root (a12m, módulos) fica para a janela de root (o Magisk pergunta cada `su`).
+- `init` com 15%: o próprio init gasta 0,4%; o resto é a CPU de órfãos que ele recolhe (cutime), não defeito.
+
+## Navegador do dia a dia: medida de 08/12/2026 ~22:30 (pedido do Rafael: "o Fennec é lento e inviável")
+[Certo: A12 com root, 3 rodadas alternadas, cache do sistema descartado antes de cada uma, g1.globo.com a frio, janela
+de 25 s; CPU = utime+stime de todo processo nascido depois do toque (abas, renderizadores, WebView); RAM = PSS do
+dumpsys meminfo desses processos. O smaps_rollup TRAVA no kernel em alguns processos: não usar.]
+| Navegador | CPU (s em 25 s) | RAM (MB) |
+|---|---|---|
+| Fennec (Gecko) | 62,2 / 62,1 / 63,1 | 599 / 607 / 608 |
+| Fulguris (WebView) | 48,6 / 47,1 / 47,9 | 394 / 379 / 390 |
+| **Cromite (Chromium, bloqueador embutido)** | **29,3 / 29,5 / 31,1** | **386 / 388 / 387** |
+- Decisão: Cromite padrão (`cmd role add-role-holder android.app.role.BROWSER org.cromite.cromite 0`, root), na barra
+  fixa no lugar do Fennec; Fulguris removido. Fennec fica até o Rafael dizer (favoritos/senhas). Parte do ganho é o
+  bloqueio de anúncios (é o uso real). APK do Cromite: 324 MB (GitHub uazo/cromite, arm64_ChromePublic.apk).

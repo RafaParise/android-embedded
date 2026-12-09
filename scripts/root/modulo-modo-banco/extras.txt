@@ -17,4 +17,3 @@ br.gov.meugovbr
 br.gov.dataprev.carteiradigital
 br.gov.serpro.cnhe
 br.jus.tse.eleitoral.etitulo
-br.com.bradesco.next

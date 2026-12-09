@@ -13,6 +13,7 @@ PID=/data/local/tmp/painel-coletor.pid
 CARTAO=${CARTAO:-/storage/1A2B-3C4D}
 JOGOS=$CARTAO/ARENA-jogos
 echo $$ > "$PID"
+renice -n 10 -p $$ >/dev/null 2>&1  # 08/12 "process lasso": laco de fundo cede a CPU ao app da tela (desfaz: apagar a linha)
 anterior=""
 volta=0
 arena=""

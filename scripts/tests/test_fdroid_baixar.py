@@ -83,3 +83,25 @@ def test_sem_instalar_nunca_chama_adb(importa_script, monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as exc:
         mod.main()
     assert exc.value.code == 0
+
+
+def test_openssl_no_linux_libera_sha1_so_nesta_chamada(monkeypatch):
+    """08/12/2026: o Fedora recusa SHA-1 em assinatura e o indice da F-Droid e SHA1withRSA ('invalid digest')."""
+    import importlib.util, pathlib, sys
+    spec = importlib.util.spec_from_file_location("fdb_sha1", pathlib.Path(__file__).resolve().parents[1] / "fdroid-baixar.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    visto = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "ok", ""
+
+    def falso_run(cmd, **k):
+        c = pathlib.Path(k["env"]["OPENSSL_CONF"])
+        visto.update(caminho=c, texto=c.read_text(), modo=c.stat().st_mode & 0o777)
+        return R()
+    monkeypatch.setattr(m.subprocess, "run", falso_run)
+    monkeypatch.setattr(m.sys, "platform", "linux")
+    assert m.openssl("version") == (0, "ok")
+    assert "rh-allow-sha1-signatures = yes" in visto["texto"] and visto["modo"] == 0o600
+    assert not visto["caminho"].exists(), "o arquivo some depois da chamada"

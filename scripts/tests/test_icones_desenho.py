@@ -81,3 +81,14 @@ def test_relogio_com_ponteiros_gira_com_a_hora():
     linha = ET.fromstring(d.linha_relogio("m_rel"))
     assert linha.get("drawable") == "m_rel" and (linha.get("hourLayerIndex"), linha.get("minuteLayerIndex")) == ("1", "2")
     assert "org.fossify.clock" in d.RELOGIOS
+
+
+def test_pacote_nao_sobrescreve_a_chave_da_assinatura():
+    """08/12/2026: 'chave = comp ...' no laco dos icones trocou o caminho do .jks pelo nome de um app; a assinatura
+    falhava em silencio e o celular recebia o pacote VELHO. Dentro do pacote(), 'chave' e so o .jks."""
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "icones-univo.py").read_text(encoding="utf-8")
+    corpo = src[src.index("def pacote():"):]
+    corpo = corpo[:corpo.index("\ndef ", 10)] if "\ndef " in corpo[10:] else corpo
+    atribuicoes = [l.strip() for l in corpo.splitlines() if l.strip().startswith("chave =") or l.strip().startswith("chave=")]
+    assert atribuicoes == [], atribuicoes

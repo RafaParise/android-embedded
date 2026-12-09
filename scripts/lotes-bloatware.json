@@ -287,9 +287,9 @@
   },
   "FOSS-navegador": {
     "aplicavel": true,
-    "descricao": "Chrome -> Fennec F-Droid (navegador padrao, sem Google/telemetria). Os 693 MB de dados do Chrome ficam guardados, so inacessiveis; sem WebAPKs instalados. Reativar: pm enable com.android.chrome",
+    "descricao": "Chrome -> Fennec F-Droid (navegador padrao, sem Google/telemetria). Os 693 MB de dados do Chrome ficam guardados, so inacessiveis; sem WebAPKs instalados. Reativar: pm enable com.android.chrome | 09/12/2026: Fennec trocado pelo Cromite (padrao desde 08/12, metade da CPU) e DESINSTALADO pelo Rafael; historico do Fennec levado ao Cromite. Substituto agora org.cromite.cromite.",
     "substitutos": {
-      "com.android.chrome": "org.mozilla.fennec_fdroid"
+      "com.android.chrome": "org.cromite.cromite"
     },
     "pacotes": [
       "com.android.chrome"
@@ -647,5 +647,39 @@
     "pacotes": [
       "com.samsung.accessibility"
     ]
+  },
+  "FOSS-email": {
+    "aplicavel": true,
+    "descricao": "Rafael, 08/12/2026: 'um app para contemplar todos os meus e-mails de forma que eu nao precisasse nem do outlook e nem do gmail instalado no celular'. Thunderbird (F-Droid, ja instalado) recebe o Gmail (login 'Entrar com Google' feito por ele); a conta SEDUC bloqueia apps de fora (AADSTS7000112, nao contornar) e fica no Outlook Web pelo Fennec (icone na tela inicial). Fica NAO aplicavel ate ele confirmar os dois funcionando; o Microsoft Authenticator NAO entra (MFA da SEDUC). Volta: lote-pacotes.py FOSS-email --restaurar. | 08/12/2026 ~22:00: CONFIRMADO pelo Rafael ('Outlook e OneDrive pelo navegador; Thunderbird com os e-mails; remover o Gmail'). Outlook web = atalho br.kit.botoes/.WebOutlook (Fennec). | 08/12/2026 ~23:10: Thunderbird nao autenticou o Gmail; Rafael: 'deixa para la, desinstale o thunderbird, volte com o gmail'. Thunderbird desinstalado, Gmail REATIVADO e fora do lote; o Outlook segue desativado (Outlook web no navegador do Ordoc: atalho br.kit.botoes/.WebOutlook -> ordoc://portal/outlook). | 09/12/2026: Rafael: 'nao e para instalar o gmail e sim um atalho para acessar o gmail no navegador dentro do app do ordoc'. Gmail volta ao lote (desativado); Gmail web = atalho br.kit.botoes/.WebGmail -> ordoc://portal/gmail.",
+    "pacotes": [
+      "com.google.android.gm",
+      "com.microsoft.office.outlook"
+    ],
+    "substitutos": {
+      "com.google.android.gm": "com.ordoc.app",
+      "com.microsoft.office.outlook": "com.ordoc.app"
+    }
+  },
+  "FOSS-office": {
+    "aplicavel": false,
+    "descricao": "Rafael, 08/12/2026: 'eu vou deixar de usar o word se tiver uma alternativa completa que cubra todos os tipos do pacote office'. Leitura: OpenDocument Reader 4.26 (F-Droid, leve: docx/xlsx/pptx/odf/pdf/csv/rtf). Edicao completa: Collabora Office 26.04.4.2 (LibreOffice para Android, MPL, repositorio F-Droid proprio da Collabora, chave 573258c8...767892cc; atualiza pelo app F-Droid). Fica NAO aplicavel ate ele confirmar que o Collabora serve. Volta: lote-pacotes.py FOSS-office --restaurar.",
+    "pacotes": [
+      "com.microsoft.office.word"
+    ],
+    "substitutos": {
+      "com.microsoft.office.word": "com.collabora.libreoffice"
+    }
+  },
+  "FOSS-nuvem": {
+    "aplicavel": true,
+    "descricao": "Rafael, 08/12/2026 ~22:00: 'round sync para remover o gmail e drive do google' e 'one drive pelo navegador'. Drive -> Round Sync (F-Droid, rclone; Google Drive pelo login do proprio Rafael). OneDrive (o da SEDUC bloqueia app de fora: AADSTS7000112) -> atalho br.kit.botoes/.WebOneDrive no navegador. | 08/12/2026 ~23:10: Rafael: atalhos do Google Drive e do OneDrive no navegador do ORDOC (br.kit.botoes/.WebDrive e .WebOneDrive -> ordoc://portal/drive|onedrive). Round Sync saiu (sem uso).",
+    "pacotes": [
+      "com.google.android.apps.docs",
+      "com.microsoft.skydrive"
+    ],
+    "substitutos": {
+      "com.google.android.apps.docs": "com.ordoc.app",
+      "com.microsoft.skydrive": "com.ordoc.app"
+    }
   }
 }

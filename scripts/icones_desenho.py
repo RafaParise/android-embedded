@@ -373,11 +373,27 @@ def claquete():
     return tri(t, 8, 10, 7, "b")
 
 
-def gamesir():  # 03/12/2026: o simbolo da GameSir (G com cabeca de aguia), pedido do Rafael; antes era um controle generico
-    return T().m(0, 0, """.......aaaaaa....... ....aaaaaaaa...b.... ...aaaaaaa....bb..b. ..aaaa......bbbb.bb. .aaa......bbbbbbbb..
-        .aaa....bbbbbbbbbb.. aaa....bbbbbbbbbbbb. aaa...bbbbbbbbppbbbb aaa...bbbbbbbbbbbbbb aaa...bbbbbbbaaaaabb aaa...bbbbbbbbbb..bb
-        aaa....bbbbbbbbb..b. aaa.....bbbbbbbb.aaa .aaa.....bbbbbb.aaa. .aaaa.....bbbbbaaaa. ..aaaa.....bbbaaaa.. ...aaaaaa...aaaaa...
-        ....aaaaaaaaaaaa.... ......aaaaaaaa......""")
+def gamesir():  # 08/12/2026 refeito a partir do logo original (pedido do Rafael): G branco com a cabeca de aguia (rascunho do logo, limpo a mao)
+    return T().m(0, 0, """aaaaaaaaaaaaaaaaaaaa
+aaaaaaaaabbbaaaaaaaa
+aaaaaabbbbaaabaaaaaa
+aaaaabbbaaaaaaaaaaaa
+aaaabbaaabbbbbbaaaaa
+aaabbbaabbbbbbbbaaaa
+aabbbaabbbbbbbbbaaaa
+aabbbabbbbbbbbbbaaaa
+aabbaabbbbbbbbbaaaaa
+aabbaaaaaaaaaaaaaaaa
+aabbbaaaaaabbbbbbaaa
+aabbbaaaaabbbabbbbaa
+aabbbaaaaaabbbbbbbaa
+aabbbbaaaaabbbbbbbaa
+aaabbbaaaaabbbbbbbaa
+aaabbbbbaaabbbbbbaaa
+aaaabbbbbbbbbbbbaaaa
+aaaaaabbbbbbbbbaaaaa
+aaaaaaaabbbbaaaaaaaa
+aaaaaaaaaaaaaaaaaaaa""")
 
 
 def vlc():  # 03/12/2026: cone de transito com faixas
@@ -406,53 +422,44 @@ def univo_chat():  # 03/12/2026: o app do Univo (balao de conversa com o U gross
     return t.m(6, 3, """bb...bb bb...bb bb...bb bb...bb bb...bb bbb.bbb .bbbbb.""")
 
 
-def arena():  # 05/12/2026 (Rafael: "o icone do ARENA nao esta bom"): controle limpo, direcional, 4 botoes, select/start, punhos
-    return T().m(0, 0, """....................
+def arena():  # 08/12/2026 refeito a partir do logo original (pedido do Rafael)
+    t = T().r(2, 0, 4, 1, "c").r(8, 0, 4, 1, "a").r(14, 0, 4, 1, "c")
+    t.k(0, 1, 20, 13, "b").k(0, 12, 6, 8, "b").k(7, 12, 6, 7, "b").k(14, 12, 6, 8, "b").r(1, 12, 18, 2, "b")
+    t.r(3, 3, 1, 5, "p").r(1, 5, 5, 1, "p")                      # direcional
+    t.d(7, 2, 7, "a").t("A", 9, 3, "b")                           # o A no meio
+    t.r(15, 2, 2, 2, "a").r(17, 4, 2, 2, "a").r(15, 6, 2, 2, "a")  # botoes
+    t.d(2, 8, 4, "p").r(3, 9, 2, 2, "c")                          # analogico esquerdo
+    t.d(15, 9, 3, "a")                                            # botao grande
+    t.d(8, 13, 4, "p").r(9, 14, 2, 2, "c")                        # analogico do meio
+    return t
+
+
+def mercadopago():  # 08/12/2026 (o Rafael escolheu esta versao, em diagonal) refeito a partir do logo original (pedido do Rafael): oval azul de borda branca; duas maos em diagonal que se apertam no meio
+    t = T().m(0, 0, """....................
 ....................
-....................
-...cccc......cccc...
-..aaaaaaaaaaaaaaaa..
-.aaaaaaaaaaaaaaaaaa.
-aaaabaaaaaaaaaabaaaa
-aaabbbaaaaaaaabababa
-aaaabaaaccaccaabaaaa
-aaaaaaaaaaaaaaaaaaaa
-aaaaaaaaaaaaaaaaaaaa
-aaaaaaa......aaaaaaa
-aaaaaa........aaaaaa
-.aaaaa........aaaaa.
-..aaa..........aaa..""")
+......bbbbbbbb......
+...bbbaaaaaaaabbb...
+.bbaaaaaaaaaaaaaabb.
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+baaaaaaaaaaaaaaaaaab
+.baaaaaaaaaaaaaaaab.
+..bbaaaaaaaaaaaaabb.
+....bbbaaaaaaabbb...
+.......bbbbbbb......""")
+    t.l(1, 11, 9, 7, "b", 3).l(18, 6, 10, 10, "b", 3)      # os dois bracos
+    t.r(8, 7, 5, 4, "b")                                     # as maos juntas
+    return t.ponto(9, 9, "p").ponto(11, 9, "p").ponto(10, 10, "p").ponto(12, 10, "p")
 
 
-def mercadopago():  # 05/12/2026: o oval de contorno da marca e o aperto de mao (punho | maos | punho), no fundo azul
-    return T().k(0, 0, 20, 20).m(0, 0, """aaaaaaaaaaaaaaaaaaaa
-aaaaaaaaaaaaaaaaaaaa
-aaaaaaaaaaaaaaaaaaaa
-aaaaaaabbbbbbaaaaaaa
-aaaabbbaaaaaabbbaaaa
-aaabaaaaaaaaaaaabaaa
-aabaaaaaaaaaaaaaabaa
-abaaaaaaaaaaaaaaaaba
-abaaaaaaabbbbaaaaaba
-ababbabbbbbbbbabbaba
-ababbabbbbbbbbabbaba
-ababbabababbbbabbaba
-abaaaaabbbbbbaaaaaba
-abaaaaaaaaaaaaaaaaba
-aabaaaaaaaaaaaaaabaa
-aaabaaaaaaaaaaaabaaa
-aaaabbbaaaaaabbbaaaa
-aaaaaaabbbbbbaaaaaaa
-aaaaaaaaaaaaaaaaaaaa
-aaaaaaaaaaaaaaaaaaaa""")
-
-
-def ordoc():  # 05/12/2026: folha com o canto dobrado para dentro, 3 linhas e o selo de conferido inteiro dentro do icone
-    t = T().r(3, 0, 12, 20).m(11, 0, "bppp .bpp ..bp ...b")
-    for i, w in enumerate((7, 7, 4)):
-        t.r(5, 5 + i * 3, w, 1, "b")
-    t.d(9, 9, 11, "p").d(10, 10, 9, "b")
-    return t.l(12, 14, 13, 15, "a").l(13, 15, 16, 12, "a").l(12, 15, 13, 16, "a").l(13, 16, 16, 13, "a")
+def ordoc():  # 08/12/2026 refeito a partir do logo original (pedido do Rafael): anel cortado em 3 com o circulo no meio
+    t = T().d(0, 0, 20, "b", 12)
+    t.l(10, 0, 10, 5, "p", 2).l(1, 15, 5, 12, "p", 2).l(19, 15, 15, 12, "p", 2)
+    return t.d(6, 6, 8, "a")
 
 
 def radio():
@@ -497,10 +504,11 @@ def kdec():
     return T().k(0, 2, 9, 16).r(1, 4, 7, 11, "p").r(4, 16, 1, 1, "b").r(11, 5, 9, 10).r(12, 6, 7, 7, "p").r(8, 9, 5, 2, "b").r(14, 16, 4, 1)
 
 
-def localsend():
-    t = T().d(0, 0, 20, "a", 16).d(7, 7, 6, "b")
-    for i in (0, 1):
-        t.r(9 + i, 0, 1, 4, "p").r(9 + i, 16, 1, 4, "p").r(0, 9 + i, 4, 1, "p").r(16, 9 + i, 4, 1, "p")
+def localsend():  # 08/12/2026 refeito a partir do logo original (pedido do Rafael): anel tracejado (8 pedacos) e o circulo grande no meio
+    t = T().d(0, 0, 20, "a", 16).d(5, 5, 10, "a")
+    for x0, y0, x1, y1 in ((10, 0, 10, 3), (10, 16, 10, 19), (0, 10, 3, 10), (16, 10, 19, 10),
+                           (2, 2, 5, 5), (17, 2, 14, 5), (2, 17, 5, 14), (17, 17, 14, 14)):
+        t.l(x0, y0, x1, y1, "p", 2)
     return t
 
 
@@ -534,8 +542,12 @@ def seta_baixo():
     return T().d(0, 0, 20).r(8, 3, 4, 7, "b").m(4, 10, "bbbbbbbbbbbb .bbbbbbbbbb. ..bbbbbbbb.. ...bbbbbb... ....bbbb.... .....bb.....")
 
 
-def eleitor():
-    return T().r(1, 9, 18, 10).r(5, 11, 10, 2, "p").r(6, 1, 8, 11, "b").l(8, 6, 9, 8, "a", 1).l(9, 8, 12, 3, "a", 1).r(3, 15, 14, 1, "b")
+def eleitor():  # 08/12/2026 refeito a partir do logo original (pedido do Rafael): e-Titulo: celular com o cartao (pessoa + linhas) e a digital
+    t = T().k(4, 0, 12, 20, "a").r(5, 2, 10, 14, "b")
+    t.d(6, 3, 3, "a").r(6, 6, 3, 2, "a")                         # pessoa
+    t.r(10, 4, 4, 1, "a").r(10, 6, 4, 1, "a").r(10, 8, 3, 1, "a")
+    t.d(7, 10, 6, "a", 4).r(9, 12, 2, 2, "a").r(9, 15, 2, 1, "b")  # digital
+    return t.r(8, 17, 4, 1, "b")
 
 
 def carteira():
@@ -562,8 +574,10 @@ def onedrive():  # 05/12/2026: as duas nuvens da marca (atras cinza, na frente a
     return nuvem(nuvem(t, 5, 8, "b").r(6, 13, 13, 2, "b"), 6, 9, "a")
 
 
-def ardp():  # 05/12/2026: aRDP = monitor com o R de remoto (o aFreeRDP e o monitor com < >)
-    return monitor(lambda t: t.t("R", 7, 4, "b", 1).r(3, 10, 14, 1, "c"))
+def ardp():  # 08/12/2026 refeito a partir do logo (pedido do Rafael): circulo cinza, 4 quadrados, porta de rede e o cabo
+    t = T().d(0, 0, 20, "c").r(4, 3, 5, 5).r(10, 3, 5, 5).r(4, 9, 5, 5).r(10, 9, 5, 5)
+    t.r(7, 6, 5, 4, "p").r(8, 7, 3, 1, "b")                       # porta de rede (com os contatos)
+    return t.r(11, 13, 4, 3, "b").l(12, 16, 8, 18, "b").l(8, 18, 3, 17, "b").l(3, 17, 2, 15, "b")  # o cabo plugado
 
 
 def miracast():  # 05/12/2026: o simbolo de transmitir para a TV (tela com o canto aberto + ponto e 2 arcos no canto de baixo)
@@ -574,6 +588,54 @@ def miracast():  # 05/12/2026: o simbolo de transmitir para a TV (tela com o can
             if r <= 3.2 or 5.6 <= r <= 7.6 or 9.6 <= r <= 11.6:
                 t.ponto(x, y, "a")
     return t
+
+
+
+def afreerdp():  # o bichinho azul espiando: orelha alta, olho grande, focinho
+    return T().m(0, 0, """.........aa.........
+........aaa.........
+.......aaaa.........
+......aaaca.........
+......aaaca.........
+.....aaaaca.........
+.....aaaaca..a......
+.....aaaaaa.aaa.....
+....aaaaaaaaaaa.....
+...aaaaaaaaaaaaa....
+..aaaaaaaaaaaaaaa...
+..abbbbaaaaaaaaaa...
+.abbbbbbaaaaaaaaaa..
+.abbppbbaaaaaaapaa..
+.abbppbbaaaaaaaaaa..
+.abbbbbbaaaaaaaaaa..
+..abbbbaaaaaaaaaaa..
+..aaaaaaaaaaaaaaaa..
+..aaaaaaaaaaaaaaaa..
+..aaaaaaaaaaaaaaaa..""")
+
+
+def binaryeye():  # olho branco com as barras do codigo no fundo azul
+    t = T().k(0, 0, 20, 20, "a").d(2, 2, 16, "b")
+    for x, w in ((5, 1), (7, 2), (10, 1), (12, 2), (15, 1)):
+        for i in range(x, x + w):
+            for y in range(20):
+                if (i - 9.5) ** 2 + (y - 9.5) ** 2 <= 5.6 ** 2:
+                    t.ponto(i, y, "p")
+    return t
+
+
+def meuinss():  # o losango do INSS (escudo azul) com a sigla
+    t = T().k(0, 0, 20, 20, "a")
+    t.m(4, 2, """.....bb..... ....bbbb.... ...bbaabb... ..bbaaaabb.. .bbaaaaaabb. bbaaaaaaaabb
+        .bbaaaaaabb. ..bbaaaabb.. ...bbaabb... ....bbbb.... .....bb.....""")
+    return t.t("INSS", 2, 14, "b")
+
+
+def detran():  # o D do Detran-SP com a seta de "tocar"
+    t = T().k(1, 1, 18, 18, "b")
+    t.m(4, 3, """aaaaaaa..... aaaaaaaaa... aa.....aaa.. aa......aa.. aa......aaa. aa.......aa aa.......aa aa......aaa
+        aa......aa.. aa.....aaa.. aaaaaaaaa... aaaaaaa.....""")
+    return t.m(7, 6, "a.. aa. aaa aa. a..")
 
 
 ICONES = {
@@ -607,6 +669,22 @@ ICONES = {
     "br.com.vivo": lambda: T().d(8, 0, 5, "b").m(1, 5, """aaa...........aaa. aaaa.........aaaa. .aaaa.......aaaa.. ..aaaa.....aaaa... ..aaaaa...aaaaa... ...aaaaa.aaaaa....
         ....aaaaaaaaa..... ....aaaaaaaaa..... .....aaaaaaa...... ......aaaaa....... ......aaaaa....... .......aaa........"""),
     "br.gov.dataprev.carteiradigital": carteira,
+    "br.gov.dataprev.meuinss": meuinss,
+    # 08/12/2026: Cromite (navegador padrao; medido: metade da CPU do Fennec): disco, anel branco e a haste em diagonal
+    "org.cromite.cromite": lambda: T().d(0, 0, 20).d(3, 4, 13, "b", 7).l(12, 7, 17, 2, "b", 3).d(6, 7, 7, "a"),
+    "de.felixnuesse.extract": lambda: T().k(0, 0, 20, 20).t("RS", 2, 5, "b", 2),  # Round Sync (08/12/2026)
+    # 08/12/2026: Outlook, OneDrive e Google Drive no navegador do Ordoc (atalhos do app Botoes; os apps sairam)
+    "br.kit.botoes/br.kit.botoes.WebOutlook": lambda: ICONES["com.microsoft.office.outlook"](),
+    "br.kit.botoes/br.kit.botoes.WebOneDrive": lambda: ICONES["com.microsoft.skydrive"](),
+    "br.kit.botoes/br.kit.botoes.WebDrive": lambda: ICONES["com.google.android.apps.docs"](),
+    "br.kit.botoes/br.kit.botoes.WebGmail": lambda: ICONES["com.google.android.gm"](),
+    "br.kit.botoes/br.kit.botoes.WebTeams": lambda: ICONES["com.microsoft.teams"](),
+    # 08/12/2026: OldBoard (leitor KW1281 do Gol pelo cabo KKL; projeto carro-diag)
+    "com.oldboard.oldboard": lambda: T().k(0, 2, 20, 16).t("OBD", 5, 4, "b").t("GOL", 5, 11, "b"),
+    # 08/12/2026: Univo Injecao (app proprio, 100% Rust, projeto carro-diag): "INJ" sobre o "U" do Univo
+    # 09/12/2026 (pedido do Rafael): a "luz da injeção" do painel (o motor), em azul e pixel art
+    "br.univo.injecao": lambda: T().m(0, 4, """......aaaaaa........ ........aa.......... ...aaaaaaaaaaaa..... ...aaaaaaaaaaaa.aa.. a..aaaaaaaaaaaaaaaa. aaaaaaaaaaaaaaaaaaa. a..aaaaaaaaaaaaaaaa. a..aaaaaaaaaaaaaaaa. aaaaaaaaaaaaaaaaaaa. a..aaaaaaaaaaaaaaaa. ...aaaaaaaaaaaa.aa.. ...aaaaaaaaaaaa....."""),
+    "br.gov.sp.detran.consultas": detran,
     "br.gov.meugovbr": lambda: T().k(0, 2, 20, 16).t("GOV", 5, 4, "b").t("BR", 7, 11, "b"),
     "br.gov.serpro.cnhe": habilitacao,
     "br.gov.sp.educacao.saladofuturo": lambda: saladofuturo(False),
@@ -620,7 +698,7 @@ ICONES = {
     "com.brouken.player": lambda: tri(T().d(0, 0, 20).d(2, 2, 16, "p"), 7, 5, 10 - 1, "b"),
     "com.elektro.elektrofacil": lambda: raio(T().d(0, 0, 20), 5, 5),
     "com.facebook.katana": lambda: T().k(0, 0, 20, 20).r(10, 6, 3, 14, "b").r(7, 10, 9, 3, "b").r(11, 3, 5, 3, "b"),
-    "com.freerdp.afreerdp": lambda: monitor(lambda t: t.m(4, 4, "b... .b.. ..b. .b.. b...").m(12, 4, "...b ..b. .b.. ..b. ...b")),
+    "com.freerdp.afreerdp": afreerdp,
     "com.github.android": gato,
     "com.gitlab.mudlej.MjPdfReader": lambda: T().r(2, 0, 16, 20).r(2, 7, 16, 7, "b").t("PDF", 5, 8, "a"),
     "com.google.android.diskusage": pizza,
@@ -656,7 +734,7 @@ ICONES = {
     "com.mercadolibre": mercadolivre,
     "be.mygod.vpnhotspot": vpnhotspot,
     "com.zhiliaoapp.musically": tiktok,
-    "de.markusfisch.android.binaryeye": alvo_qr,
+    "de.markusfisch.android.binaryeye": binaryeye,
     "helium314.keyboard": teclado,
     "info.dvkr.screenstream": lambda: monitor(lambda t: t.d(8, 6, 4, "b").r(5, 5, 1, 5, "b").r(14, 5, 1, 5, "b")),
     "io.github.devhyper.openvideoeditor": claquete,
@@ -682,6 +760,14 @@ ICONES = {
     "org.mozilla.fennec_fdroid": raposa,
     "org.schabi.newpipe": lambda: tri(T().d(0, 0, 20), 7, 4, 11, "b"),
     "org.woheller69.whisper": microfone,
+    # 08/12/2026: apps novos (pedido do Rafael: nenhum app sem icone proprio)
+    "at.tomtasche.reader": lambda: doc("O"),  # OpenDocument Reader: folha com O
+    "com.collabora.libreoffice": lambda: folha(T(), 3, 0, 14, 20, 2).r(13, 0, 4, 4, "p").m(13, 0, "bbb. bb.. b...").t("C", 7, 9, "b", 2),
+    "com.kunzisoft.keepass.libre": lambda: T().d(0, 5, 10, "a", 4).r(9, 9, 11, 2).r(14, 11, 2, 3).r(18, 11, 2, 4),  # chave
+    "com.x8bit.bitwarden": lambda: escudo().t("B", 7, 5, "b", 2),
+    "net.typeblog.shelter": lambda: casa().r(9, 12, 3, 6, "p"),  # abrigo com porta
+    "com.android.gpstest.osmdroid": lambda: T().r(0, 7, 6, 6).r(14, 7, 6, 6).r(6, 9, 2, 2, "b").r(12, 9, 2, 2, "b").k(8, 6, 4, 8).r(9, 14, 2, 2, "b").l(4, 19, 10, 16, "c").l(16, 19, 10, 16, "c").r(1, 9, 4, 1, "p").r(15, 9, 4, 1, "p"),  # satelite (GPSTest)
+    "com.android.stk": lambda: T().k(3, 0, 14, 20).m(3, 0, "pppp ppp. pp.. p...").r(6, 8, 8, 8, "c").r(6, 11, 8, 1, "p").r(9, 8, 1, 8, "p").r(11, 8, 1, 8, "p"),  # chip SIM
     # sem app proprio na lista do launcher, mas usados no PC e no atalho da IA
     "univo-core": lambda: T().q(0, 0, 20, 20).r(4, 4, 3, 9).r(11, 4, 3, 9).k(4, 11, 10, 4).r(7, 11, 4, 1, "p").r(15, 15, 3, 2, "b"),
 }

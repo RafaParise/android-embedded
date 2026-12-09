@@ -42,6 +42,25 @@ def pacote(intent):
     return m.group(1) if m else None
 
 
+# 08/12/2026: pacote em que CADA atalho e um app proprio (Botoes: "Outlook web" e "OneDrive web"): conta o componente
+VARIOS = {"br.kit.botoes"}
+
+
+def componente(intent):
+    """Componente por extenso: o Lawnchair grava a forma curta (br.kit.botoes/.WebOutlook) e o indice a longa."""
+    m = re.search(r"component=([^;]+);", intent or "")
+    if not m:
+        return None
+    pkg, _, cls = m.group(1).partition("/")
+    return f"{pkg}/{pkg}{cls}" if cls.startswith(".") else m.group(1)
+
+
+def chave_app(intent):
+    """O que conta como "o mesmo app" na tela: o pacote, ou o componente nos pacotes de VARIOS."""
+    p = pacote(intent)
+    return (componente(intent) or p) if p in VARIOS else p
+
+
 def organizar(linhas, colunas, linhas_grade, ativos=None, topo_livre=True):
     """linhas: [(id, titulo, intent)] da area de trabalho. Devolve [(id, tela, x, y)] e a lista de ids removidos."""
     fora = [i for i, _, it in linhas if ativos is not None and pacote(it) and pacote(it) not in ativos
@@ -51,7 +70,7 @@ def organizar(linhas, colunas, linhas_grade, ativos=None, topo_livre=True):
         if i in fora:
             continue
         comum = "DEEP_SHORTCUT" not in (it or "") and "com.termux.file:" not in (it or "")
-        p = pacote(it) if comum else f"atalho:{t}"
+        p = chave_app(it) if comum else f"atalho:{t}"
         if p in vistos:  # o mesmo app duas vezes: fica so o primeiro
             fora.append(i)
             continue
@@ -89,16 +108,17 @@ FORA_DA_TELA = {"app.lawnchair"}  # a propria tela inicial
 
 def faltando(indice_texto, intents_na_tela, ativos):
     """[(titulo, intent)] dos apps do indice (componente, arquivo, nome) cujo pacote nao tem atalho na tela."""
-    na_tela = {pacote(i) for i in intents_na_tela}
+    na_tela = {chave_app(i) for i in intents_na_tela}
     novos, vistos = [], set()
     for linha in indice_texto.splitlines():
         partes = linha.split("\t")
         if len(partes) < 3 or "/" not in partes[0]:
             continue
         pkg, cls = partes[0].split("/", 1)
-        if pkg in na_tela or pkg in vistos or pkg in FORA_DA_TELA or (ativos is not None and pkg not in ativos):
+        k = f"{pkg}/{cls}" if pkg in VARIOS else pkg
+        if k in na_tela or k in vistos or pkg in FORA_DA_TELA or (ativos is not None and pkg not in ativos):
             continue
-        vistos.add(pkg)
+        vistos.add(k)
         novos.append((partes[2], "#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;"
                                  f"launchFlags=0x10200000;component={pkg}/{cls};end"))
     return novos

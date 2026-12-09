@@ -139,6 +139,9 @@ def trechos(texto):
 
 def abre_indice():
     con = sqlite3.connect(INDICE, timeout=120)  # a indexacao do cartao e o atualizar podem rodar juntos: espera a vez
+    # 08/12/2026: o que sai do indice (topico limpo de dado pessoal) e ZERADO no arquivo; sem isto o texto apagado
+    # ficava nas paginas livres do SQLite e o grep ainda achava (visto com dado de saude que vazou pelas aulas)
+    con.execute("PRAGMA secure_delete=ON")
     try:
         con.execute("CREATE VIRTUAL TABLE IF NOT EXISTS t USING fts5(topico, titulo, corpo, tokenize='unicode61 remove_diacritics 2')")
         fts = True

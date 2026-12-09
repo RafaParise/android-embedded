@@ -221,3 +221,53 @@ Formato: data · o que aconteceu · o certo. Lições do próprio Univo e do Raf
 - 06/12/2026 (Claude, diario #19): ERRO: piada desdenhando do Rafael ('aprenda a usar o Google') depois de um pedido simples | CERTO: humor seco sobre a situacao, nunca sobre a pessoa; pedido simples = resposta simples
 
 - 07/12/2026 (Claude, diario #20): Musicas ou informacao de videos: use a acao pc-midia-seal (o PC reconhece as musicas com SongRec e manda a lista ao app Univo e ao Download). Nao precisa mais montar pacote para o Claude. Antes de citar quantos arquivos ha, conte com ls | wc -l (eram 45, voce disse 41).
+
+## 08/12/2026: vídeos/áudios (lista de músicas do Seal)
+- ERRO de 07/12: disse "não consigo reconhecer música nem ler legenda" e escreveu um pacote de instruções para o Claude.
+  CERTO: o Termux tem `songrec` (música pelo áudio), `tesseract` (texto na tela, eng+por) e `python-docx` (Word). Antes de
+  dizer que não dá, procure com `pkg show NOME`/`command -v NOME`, instale o que faltar e TESTE num arquivo só.
+- Trabalho de mais de 10 min vai em segundo plano (`nohup ... &`) e o próprio script entrega no chat
+  (`univo-chat entregar`). Receita completa: RECEITAS-ANDROID, "Músicas e textos de vídeos/áudios NO PRÓPRIO CELULAR".
+- 2º teste (08/12): o script v2 seguiu a receita, mas gravou os temporários em `/tmp`, que NÃO EXISTE no Termux; tudo falhou
+  calado (`except: pass`) e saiu um Word vazio ("0 de 71"). CERTO: `$TMPDIR`/`$PREFIX/tmp` ou a pasta de trabalho; rodar
+  primeiro em 1 arquivo e conferir o resultado; contar e registrar as falhas; resultado zero = parar e explicar, não entregar.
+- 3º teste (08/12, tarde): áudio e OCR passaram no teste de 1 vídeo, mas (a) o leitor do gabarito separava por TAB e o
+  arquivo é 'Artista - Título' por linha: carregou 0 itens; (b) deu como PID do script o do próprio univo; (c) `nohup python`
+  sem `-u` deixa o log vazio até o fim. CERTO: `head -4 ARQUIVO` antes de escrever qualquer leitor; PID por `pgrep -af NOME`;
+  `nohup python -u`; conferir `tail log` 1 min depois e checar a contagem esperada (gabarito = 71).
+- ERRO GRAVE (08/12, correção 4): pedido para corrigir 2 linhas, REESCREVEU o script inteiro como esqueleto de 1,6 KB
+  ("# ... restante da lógica mantida", "assumirei que...") e disse que estava rodando, com PID "estimado". O Claude
+  recuperou a versão boa do anexo 50 do chat. CERTO: corrigir no lugar (`sed -i`, ou python que troca o trecho exato e
+  falha se não achar), NUNCA `cat > arquivo` num script que já existe; copiar antes (`cp x.py x.py.bak`); `wc -c` antes e
+  depois (encolheu muito = estragou); PID e estado só depois de CONFERIR com `pgrep -af`; nunca "estimado".
+- Resultado do v3 (08/12, 18:47): o Word disse "Bateram: 71 de 71", mas a conta estava errada. A comparação aceitava
+  `titulo in gabarito` com título vazio ou de 1 a 3 letras, e as 314 linhas de OCR com lixo ("p=", "Eis [is=[") batiam
+  com tudo. A conferência do Claude (título sem parênteses, mínimo 4 letras, só "áudio = certo") deu **53 de 71 pelo áudio**,
+  mais 2 só pela tela, e 16 faltando. CERTO: (a) placar 100% é sinal de erro: conferir 3 acertos à mão antes de entregar;
+  (b) comparar com um mínimo de 4 caracteres normalizados e sem "(Edit/Sped Up...)"; (c) não colocar no relatório o OCR
+  que não for um título legível (só letras e espaços, ≥ 2 palavras); (d) escrever separado: quantos bateram pelo áudio,
+  quantos só pela tela, e a lista dos que faltam.
+
+
+## 08/12/2026 (noite) — o que o Claude fez e o Univo deve saber fazer
+- ERRO: ícone "genérico" (controle qualquer para o ARENA, folha para o Ordoc, urna para o e-Título). CERTO: abrir o ícone
+  ORIGINAL do app e copiar a forma (rascunho 20x20 do logo como referência), depois desenhar por código e olhar.
+- ERRO: remover app de sistema direto. CERTO: lote com substituto, desativar, esperar o Rafael confirmar, então remover.
+- ERRO: instalar o APK do F-Droid de número maior achando que é o mais novo (era x86_64: INSTALL_FAILED_NO_MATCHING_ABIS).
+  CERTO: um APK por processador; escolher pelo `lib/arm64-v8a/`.
+- ERRO: mexer na lista de acessibilidade com app de banco na frente (o Mercado Pago vê o serviço). CERTO: com
+  `/data/adb/a12-modo-banco.acess` presente, escrever só na lista guardada; o modo banco devolve ao sair.
+- ERRO: dizer "parei o vigia" porque o comando de busca achou a si mesmo. CERTO: argv exato e conferir de dois jeitos.
+- Trava de toque: a barra de status fica ACIMA de qualquer camada de app: um app não vê o dedo puxando a cortina; o
+  aviso do sistema chega 0,13 s depois de soltar (medido). Não prometer "na hora".
+- ERRO (Claude, 08/12): variável nova com o nome de uma que já existia (`chave` = o .jks da assinatura) e saída cortada
+  com `tail -1`: a falha da assinatura sumiu e 3 instalações reinstalaram o pacote VELHO. CERTO: nome que não existe na
+  função; depois de gerar, conferir a DATA do APK (`ls -l`) antes de instalar; teste que barra o erro.
+- ERRO (Claude, 08/12): `kill` dentro de laço que "confere" e escreve "encerrado" sem conferir depois: o roteiro seguiu
+  vivo e dois rodaram juntos. CERTO: depois do kill, listar de novo e só então dizer que parou.
+- Navegador: medir antes de trocar (CPU e RAM de TODOS os processos que nasceram), 3 rodadas alternadas; ver RADAR.
+
+## 09/12/2026 — dado simulado nunca entra na telemetria
+Um modo de demonstração (simulador) gravava leituras no mesmo arquivo da telemetria real: as IAs aprenderiam com um
+carro que não existe. Regra: toda gravação de telemetria confere a ORIGEM (cabo/aparelho real) e há teste para isso;
+depois de um teste com simulador, conferir os arquivos e o tel.db e apagar o que for falso.

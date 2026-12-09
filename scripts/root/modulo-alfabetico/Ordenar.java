@@ -33,6 +33,13 @@ public class Ordenar {
         return s.toLowerCase(Locale.ROOT).trim();
     }
 
+    /** 08/12/2026: no pacote do Botoes cada atalho e um app proprio (Outlook web, OneDrive web): conta o componente. */
+    static String chaveApp(String it, String p) {
+        if (!"br.kit.botoes".equals(p) || it == null) return p;
+        Matcher m = Pattern.compile("component=([^;]+);").matcher(it);
+        return m.find() ? m.group(1) : p;
+    }
+
     static String pacote(String it) {
         if (it == null) return null;
         Matcher m = Pattern.compile("component=([^/;]+)/").matcher(it);
@@ -96,7 +103,7 @@ public class Ordenar {
                 fora.add(i.id);
                 continue;
             }
-            String k = especial(i.intent) ? "atalho:" + i.titulo : p;
+            String k = especial(i.intent) ? "atalho:" + i.titulo : chaveApp(i.intent, p);
             if (k != null && !vistos.add(k)) {
                 fora.add(i.id);
                 continue;
