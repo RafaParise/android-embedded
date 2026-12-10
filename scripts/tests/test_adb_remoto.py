@@ -20,7 +20,7 @@ def m():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod._SO_TESTE = True  # 29/11/2026: marca explicita (nada de rede nem arquivo de verdade)
-    e = {"cabo": False, "tcp": False, "porta_aberta": True, "chamadas": [], "ip": "100.99.1.2", "serial_rede": "SERIAL0001"}
+    e = {"cabo": False, "tcp": False, "porta_aberta": True, "chamadas": [], "ip": "100.64.0.3", "serial_rede": "SERIAL0001"}
     mod.estado = e
 
     def falso(cmd, **kw):
@@ -51,7 +51,7 @@ def m():
 
 
 def test_ip_vem_da_tailscale(m):
-    assert m.ip_celular() == "100.99.1.2"
+    assert m.ip_celular() == "100.64.0.3"
 
 
 def test_ip_reserva_sem_tailscale(m):
@@ -69,13 +69,13 @@ def test_com_cabo_usa_o_cabo_e_nao_conecta(m, capsys):
 def test_cabo_e_tailnet_juntos_solta_a_tailnet(m):
     m.estado["cabo"] = m.estado["tcp"] = True
     assert m.main(["garantir"]) == 0
-    assert ["adb", "disconnect", "100.99.1.2:5555"] in m.estado["chamadas"]
+    assert ["adb", "disconnect", "100.64.0.3:5555"] in m.estado["chamadas"]
 
 
 def test_sem_cabo_conecta_pela_tailscale(m, capsys):
     assert m.main(["garantir"]) == 0
     assert capsys.readouterr().out.startswith("tailscale-nova")
-    assert ["adb", "connect", "100.99.1.2:5555"] in m.estado["chamadas"]
+    assert ["adb", "connect", "100.64.0.3:5555"] in m.estado["chamadas"]
 
 
 def test_ja_conectado_nao_e_nova(m, capsys):
@@ -94,7 +94,7 @@ def test_soltar_so_mexe_na_tailnet(m):
     m.estado["cabo"] = m.estado["tcp"] = True
     m.main(["soltar"])
     desc = [c for c in m.estado["chamadas"] if c[:2] == ["adb", "disconnect"]]
-    assert desc == [["adb", "disconnect", "100.99.1.2:5555"]]
+    assert desc == [["adb", "disconnect", "100.64.0.3:5555"]]
 
 
 
@@ -216,7 +216,7 @@ def test_outro_aparelho_no_ip_e_solto_sem_pontes(m, capsys):
     m.estado["serial_rede"] = "OUTRO123456"
     assert m.main(["garantir"]) == 1
     assert "sem conexao" in capsys.readouterr().out
-    assert ["adb", "disconnect", "100.99.1.2:5555"] in m.estado["chamadas"]
+    assert ["adb", "disconnect", "100.64.0.3:5555"] in m.estado["chamadas"]
     assert not [c for c in m.estado["chamadas"] if "forward" in c or "reverse" in c]
 
 
@@ -224,13 +224,13 @@ def test_conexao_viva_de_outro_aparelho_nao_e_reaproveitada(m, capsys):
     m.estado["tcp"] = True
     m.estado["serial_rede"] = "OUTRO123456"
     assert m.main(["garantir", "--manter-viva"]) == 1
-    assert ["adb", "disconnect", "100.99.1.2:5555"] in m.estado["chamadas"]
+    assert ["adb", "disconnect", "100.64.0.3:5555"] in m.estado["chamadas"]
     assert not [c for c in m.estado["chamadas"] if "forward" in c or "reverse" in c]
 
 
 def test_serial_que_nao_le_e_falha_fechada(m):
     m._executa = lambda cmd, **kw: R(1, "")
-    assert m.e_o_a12("100.99.1.2:5555") is False
+    assert m.e_o_a12("100.64.0.3:5555") is False
 
 
 def _dmz_melhor(m):
@@ -248,7 +248,7 @@ def test_manter_viva_fica_com_a_conexao_atual_mesmo_havendo_via_melhor(m, capsys
 def test_sem_manter_viva_troca_para_a_via_melhor(m):
     _dmz_melhor(m)
     m.main(["garantir"])
-    assert ["adb", "disconnect", "100.99.1.2:5555"] in m.estado["chamadas"]
+    assert ["adb", "disconnect", "100.64.0.3:5555"] in m.estado["chamadas"]
     assert ["adb", "connect", "10.0.10.50:5555"] in m.estado["chamadas"]
 
 
@@ -273,7 +273,7 @@ def test_dmz_tambem_abre_o_reverse_da_20140(m):
 
 @pytest.mark.parametrize("via", ["tailscale", "rede-local", "gateway"])
 def test_outras_vias_tiram_os_dois_reverses(m, via):
-    m.pontes("100.99.1.2:5555", via)
+    m.pontes("100.64.0.3:5555", via)
     r = _reverses(m)
     assert ["reverse", "--remove", "tcp:20140"] in r and ["reverse", "--remove", "tcp:20130"] in r
     assert not [x for x in r if x[1] != "--remove"]
@@ -313,3 +313,14 @@ def test_gateways_do_pc_linux_pela_rota_padrao(m):
 def test_repasse_da_tailnet_conta_como_celular(m):
     assert m._do_celular(m.IP_REPASSE + ":5555", [])
     assert not m._do_celular("127.0.0.1:5555", [])
+
+
+def test_outro_celular_no_cabo_nao_derruba_o_a12_nem_abre_ponte(m, capsys):
+    """09/12/2026: o Redmi da esposa no cabo era tratado como o A12 (derrubava a rede do A12 e abria 20140/8022/20129 nele)."""
+    m.estado["cabo"] = m.estado["tcp"] = True
+    m.estado["modelo"] = "M2006C3LII"
+    m.main(["garantir"])
+    chamadas = m.estado["chamadas"]
+    assert not capsys.readouterr().out.startswith("cabo")
+    assert ["adb", "disconnect", "100.64.0.3:5555"] not in chamadas
+    assert not [c for c in chamadas if "reverse" in c and "tcp:%d" % m.PORTA_PONTE in c and "--remove" not in c]

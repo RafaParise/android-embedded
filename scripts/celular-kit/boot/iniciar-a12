@@ -6,6 +6,11 @@ PATH="$HOME/bin:/data/data/com.termux/files/usr/bin:$PATH"
 LOG="$HOME/.cache/saida/boot.log"
 A12M_LIGAR='[ -x /data/local/tmp/a12m/a12m ] && { setsid nohup /data/local/tmp/a12m/a12m vigiar >/dev/null 2>&1 </dev/null & echo ligado; } || echo "sem o binario"'
 mkdir -p "$HOME/.cache/saida"
+# 10/12/2026 (auditoria): o Termux:Boot roda TODO arquivo de ~/.termux/boot, ate os ocultos. Uma copia de reserva
+# (.iniciar-a12.antes-cofre, de 07/12) ficou la e, desde entao, cada boot subia tudo em DOBRO (dois guardas, dois laços).
+# Trava: so uma copia deste script por vez. Reserva de script de boot vai para ~/.termux/boot-reservas, nunca para boot/.
+exec 9>"$HOME/.cache/saida/boot.trava"
+command -v flock >/dev/null 2>&1 && { flock -n 9 || { echo "$(date '+%Y-%m-%d %H:%M:%S') boot: outra copia ja roda ($0): saindo" >> "$LOG"; exit 0; }; }
 # 29/11/2026 (revisao): o sshd sobe sempre so em 127.0.0.1 e sem senha (o -o vale mais que o sshd_config) e NAO sobe se o
 # Rafael o desligou (`cel ssh desligar` grava ~/.cache/cel-ssh-desligado; `cel ssh ligar` apaga)
 sobe_sshd() { [ -e "$HOME/.cache/cel-ssh-desligado" ] || pgrep -x sshd >/dev/null 2>&1 || sshd -o ListenAddress=127.0.0.1 -o PasswordAuthentication=no; }

@@ -181,3 +181,20 @@ def test_botoes_tirado_por_force_stop_volta(tmp_path):
     (tmp_path / "com_lawnchair").write_text("")
     acess, _ = rodar(tmp_path, "[0,3,4,app.lawnchair/.Launcher]\n", lawn)
     assert acess == f"{lawn}:{BOT}"
+
+
+def test_servico_ou_broadcast_sem_chaves_nao_ativa(tmp_path):
+    """10/12/2026 (auditoria): o e-Titulo sobe um SERVICO sozinho a cada boot. O formato real do am_proc_start de servico
+    nao tem chaves ("...,service,pacote/.InitService]") e caia no sed como se a tela tivesse aberto: o modo banco entrou
+    as 23:56 de 09/12 e so saiu as 05:00 (Botoes e os dois toques desligados a noite toda)."""
+    linhas = ("[0,6717,10276,com.mercadopago.wallet,broadcast,{com.mercadopago.wallet/com.x.RestoreReceiver}]\n"
+              "[0,6717,10276,com.mercadopago.wallet,service,com.mercadopago.wallet/.InitService]\n"
+              "[0,6718,10276,com.mercadopago.wallet,content provider,com.mercadopago.wallet/com.x.Provider]\n")
+    acess, cham = rodar(tmp_path, linhas, f"{KDE}:{BOT}:{OUTRO}")
+    assert acess == f"{KDE}:{BOT}:{OUTRO}" and "force-stop" not in cham and not (tmp_path / "salvo").exists()
+
+
+def test_processo_de_tela_sem_chaves_ainda_ativa(tmp_path):
+    acess, cham = rodar(tmp_path, "[0,9,10,com.mercadopago.wallet,top-activity,com.mercadopago.wallet/.Main]\n",
+                        f"{KDE}:{BOT}:{OUTRO}")
+    assert acess == OUTRO and "force-stop" in cham

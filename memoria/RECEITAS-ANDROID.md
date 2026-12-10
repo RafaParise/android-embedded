@@ -395,6 +395,64 @@ casa. A ficha fica na fila do A12 (`~/kit/telemetria/fila/`) e vai ao PC depois 
 - Um celular medindo outro pela rede: no outro, `adb tcpip 5555`; no Termux do A12 `adb connect IP:5555`, o outro
   pergunta "Permitir depuração?" (uma vez), `telemetria coletar android`, depois `adb disconnect`.
 
+## Redmi 9i Sport: segunda manutenção completa (09/12/2026) — auditoria, tela acesa, estacionar, botões, backup
+- **Auditoria antes de tudo** (só leitura, fora do git em `diagnostico/redmi9i-AAAAMMDD/antes|depois`): pacotes (-s/-3 -i/-d/-u),
+  settings dos 3 espaços, getprop, battery, batterystats, power, meminfo, deviceidle, alarm, thermal, diskstats, logcat crash,
+  dropbox, cpuinfo, df. Comparar com a manutenção anterior (`comm` com a lista do DESFAZER antigo) para ver o que VOLTOU
+  (Maps/YouTube/app Google voltaram pela Play: são da pessoa, ficam; os do Xiaomi voltaram de propósito em 19/11).
+- **Tela acesa no carregador e quente:** `settings get global stay_on_while_plugged_in` = 7 ("manter tela ligada" das opções do
+  desenvolvedor, para tomada/USB/sem fio) continua valendo com o menu ESCONDIDO; uma notificação acende a tela e ela não apaga
+  mais enquanto carrega. Conserto: `settings put global stay_on_while_plugged_in 0` (conferir `dumpsys power | grep mStayOn`).
+  Já estava 7 ANTES de 19/11 (global-antes.txt): a primeira manutenção não pegou. Brilho manual no máximo (2047) somava calor:
+  brilho automático ligado.
+- **Ajustes que voltam sozinhos** (refazer em toda manutenção): `wifi_scan_always_enabled`, `mobile_data_always_on`, propaganda do
+  app de temas, `device_config activity_manager use_compaction` (some no reinício/atualização). Desfazer em
+  `diagnostico/redmi9i-20261209/DESFAZER-otimizacao-20261209.sh`.
+- **Estacionar sem cortar o que importa:** `scripts/estacionar-apps.py --perfil redmi9i [--estado|--aplicar|--desfazer]`.
+  O MIUI já leva quase tudo ao grupo "raro" (40, motivo f do powerkeeper), até banco: a notificação deles atrasava. Três
+  grupos: protegidos (WhatsApp, Gmail, bancos, gov.br, Authenticator, Teams, Sala do Futuro: isentos do Doze + fundo liberado),
+  estacionados (redes, compras, transporte, Office: "rare", notificação continua), sem fundo (editores e apps de propaganda:
+  RUN_ANY_IN_BACKGROUND ignore). Perfil novo = outra entrada em PERFIS.
+  **CORREÇÃO (09/12, provado em 3 reinícios): no MIUI isso NÃO dura.** O powerkeeper desfaz no boot a isenção do Doze e o
+  appops; a configuração dele fecha o shell (HIDDEN_MODE_PROVIDER). O que dura é a escolha na tela do MIUI:
+  `python3 scripts/redmi.py bateria-miui [--aplicar]` abre `com.miui.powerkeeper/.ui.HiddenAppsConfigActivity --es
+  package_name P --es package_label P` e toca "Nenhuma restrição" (protegidos; o MIUI passa a isentá-los do Doze) ou
+  "Restringir atividade em segundo plano" (sem fundo). A tela é uma janela única: aberta para um app, ignora o próximo e
+  não atualiza o "marcado" (fechar com Voltar antes de cada app e reabrir para conferir). Precisa do Redmi desbloqueado.
+  Não mexe na economia de bateria GERAL (o ícone não fica amarelo).
+- **Botões só de volume:** app `apps/volume` (br.kit.volume, sem permissão nenhuma; mesmo código do Botões do A12). **Energia:**
+  `apps/energia` (br.kit.energia, versão simples de 09/12 a pedido do Rafael): o botão do painel só ABRE o menu de energia do
+  próprio MIUI (Desligar, Reiniciar, Modo avião, Silencioso) e a pessoa toca; funciona com a tela bloqueada. O serviço de
+  acessibilidade liga por 0,3 s (WRITE_SECURE_SETTINGS do adb), chama `GLOBAL_ACTION_POWER_DIALOG`, apaga o próprio nome da
+  lista e chama `disableSelf()`; não lê a tela nem faz gesto (banco recusa abrir com acessibilidade ligada).
+  No MIUI todo `adb install` pede um toque de confirmação na tela do celular (sem ele: INSTALL_FAILED_USER_RESTRICTED); o
+  painel do MIUI usa `sysui_qs_tiles` com o "edit" por último: botão novo entra antes dele.
+- **Backup que restaura com o celular sem ligar:** `scripts/backup-redmi.py leve|arquivos|particoes|conferir|restaurar`.
+  Sem root e com bootloader travado, o caminho é o modo BROM do chip MediaTek com o `mtkclient` (v2.1.4.1, `uv tool install
+  git+https://github.com/bkerler/mtkclient@v2.1.4.1`; regra udev uma vez: `parise-linux/scripts/configurar-como-root-mtk.sh
+  --aplicar`). Passo físico: celular desligado, segurar Volume + e Volume − e ligar o cabo. `particoes` lê tudo menos userdata
+  e super (com `--sistema`, o super também) e grava SHA256.json; as insubstituíveis são nvram/nvdata/nvcfg/protect/persist/
+  proinfo (IMEI e rádio). Destino `~/Backups/Redmi9i/<data>` (modo 700). Os arquivos da pessoa (~16 GB) só com disco livre.
+- **Serviços do PC só no A12:** com o Redmi no cabo, o `adb-auto` derrubava a rede do A12 e abria a ponte (20140) e o
+  SSH/servidor (8022/20129) NO REDMI, e o `tela-gesto` mandou o vigia do A12 para ele (12 quedas `ClassNotFoundException: Tela`).
+  Agora o cabo só conta se `ro.product.model` = SM-A125M e o `tela-apagada.py` escolhe o serial do A12. Celular de outra pessoa
+  no cabo: conferir `adb -s SERIAL reverse --list` e `forward --list` e limpar.
+- **Por que o Energia não toca "Reiniciar" sozinho (09/12, versão descartada):** os botões do menu do MIUI são nós
+  virtuais (`clickable=false`), exigem gesto em 2 passos ("Reiniciar" -> "Toque para reiniciar"), a varredura achava o botão
+  do próprio cartão, e confirmar a 0,4 s derrubou o system_server uma vez (NPE em `com.mediatek.res.AsyncDrawableCache`
+  carregando `shutdown_progress`; reinício só da interface, o uptime não zera). Abrir o menu e deixar a pessoa tocar é mais
+  leve e seguro. Reinício de verdade se prova com `cat /proc/uptime`.
+- **Limpeza antes de desligar o modo de desenvolvedor (09/12):** o desligar pelo adb NÃO roda o "restaurar padrões" da tela
+  do Android: deixar antes as animações em 0,5 (em 0 algumas rodinhas param e a pessoa não teria como mudar), apagar
+  `/sdcard/u.xml`/`ui.xml` (varreduras de tela) e `/data/local/tmp/*`, conferir `adb reverse --list`. A chave do PC
+  autorizada no adb fica até alguém tocar "Revogar autorizações" (precisa de root para apagar pelo shell).
+- **Porta única para as IAs (regra de ouro, 09/12):** `python3 scripts/redmi.py status|reaplicar [--aplicar]|estacionar
+  [--estado|--aplicar|--desfazer]|botoes [--desfazer]|backup-leve|modo-dev-desligar --sim`. Acha o Redmi pelo modelo (cabo antes
+  do Wi-Fi; o A12 nunca). O Hermes roda os reversíveis por `projetos.py rodar android-casa redmi-*`. Botões: no MIUI 12.5 ficam
+  no Centro de controle expandido (puxar a barrinha e rolar); ícones sempre vetoriais (⏻ em texto vira quadrado).
+- Medidas 09/12: reinício em 50 s (75 s em 19/11), 0 falhas; tela apaga sozinha no carregador; 278 -> 275 pacotes; bateria com
+  755 ciclos (trocar a bateria evita o loop de inicialização com carga baixa); /data 93% cheio (risco para o sistema: liberar espaço).
+
 ## Motor nativo a12m (Rust, só lê) — 20/11/2026
 - O que é: sensor do A12 que roda como shell (`/data/local/tmp/a12m/a12m`). Não muda ajuste nenhum.
 - Usar pelo PC: `adb -s SERIAL shell /data/local/tmp/a12m/a12m status` (ou `status --json --rotulo X` para comparar com
@@ -1119,3 +1177,21 @@ Segundo plano: `nohup python -u script.py > log.txt 2>&1 &`, PID por `pgrep -af 
   instalar `diagnostico/icones-Univo/icones-Univo.apk`, `lawnchair-alfabetico.py --incluir-faltando --so-incluir --aplicar`.
 - Conferir: `am start -n br.kit.botoes/.WebInstagram` deixa o Cromite na frente com instagram.com; o ícone fica na
   página 2 da tela inicial, em ordem alfabética.
+
+## Trabalho a distância, auditoria e consertos de 10/12/2026 [testado no A12] (detalhe: `memoria/AUDITORIA-10-12.md`)
+- **Conferir se dá para trabalhar longe (dados móveis):** no PC `python3 scripts/remoto-prontidao.py` (só lê; Hermes:
+  `projetos.py rodar android-casa remoto-prontidao`). Duas vias: adb pela Tailscale do app (o `adb-auto` troca sozinho em
+  até 30 s) e, se o adb cair, `ssh a12` (Termux pela Tailscale do cofre, só chave; de lá `cel ...`). A 5555 volta no boot
+  pelo `/data/adb/service.d/50-adb-wifi.sh` (root).
+- **Modo banco** só entra com a TELA de um app sensível (serviço/broadcast/provider não contam: o e-Título sobe serviço a
+  cada boot). Log: `/data/adb/a12-modo-banco.log` (root); telemetria: eventos `modo_banco`. Teste: `test_modo_banco.py`.
+- **Widget Painel Univo:** arrastar para cima/baixo troca a página (sem toque; os dois toques apagam fora do widget). Só
+  atualiza com a tela inicial na frente.
+- **Servidor do celular na DMZ:** `cel rede local` diz "sim" no cabo da DMZ quando o aval do PC (`/data/local/tmp/univo-servidor.aval`)
+  tem até 300 s; o PC manda a DMZ como `vizinhas` em `/v1/rede-local` da ponte. Religar à mão: `cel servidor ligar` (~2,5 min).
+- **univo-core no Termux** tenta `codigo`/`rapido`/`auditoria` em 127.0.0.1:20128 (o `ia` abre) e, sem ele, o mesmo combo
+  direto no PC pela Tailscale (`codigo-pc`...). Testar: `univo -m rapido --sem-mcp -p "Responda apenas OK"`.
+- **Termux:Boot:** roda TODO arquivo de `~/.termux/boot`, até oculto: reserva de script vai para `~/.termux/boot-reservas`.
+  O `iniciar-a12` tem trava `flock` (`~/.cache/saida/boot.trava`). Conferir: `grep "boot: inicio" ~/.cache/saida/boot.log | tail`
+  (uma linha por boot).
+- **Lanterna com a câmera aberta (dashcam):** o volume + é da câmera (grava/para); luz = flash "Lanterna" do Open Camera.

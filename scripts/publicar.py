@@ -70,6 +70,7 @@ BINARIO_OK = {".png", ".gif", ".jpg", ".ico", ".jar"}
 EMAIL_OK = {"noreply@anthropic.com", "voce@exemplo.com"}
 EMAIL_DOMINIO_OK = ("@exemplo.com", "@example.com", "@users.noreply.github.com", "@raymondhill.net")  # uBlock0@raymondhill.net = ID publico da extensao
 IP_OK = {"100.64.0.0", "100.64.0.1", "100.64.0.2", "100.100.100.100"}  # 100.64.0.0 = inicio da faixa 100.64.0.0/10
+IP_OK.add("100.64.0.3")  # 10/12/2026: troca do IP do cofre (a12-cofre) em diagnostico/publicar-trocas.json
 SEGREDOS = [
     r"ghp_[A-Za-z0-9]{30,}", r"github_pat_[A-Za-z0-9_]{30,}", r"gho_[A-Za-z0-9]{30,}", r"sk-or-v1-[a-f0-9]{40,}",
     r"sk-ant-[A-Za-z0-9_-]{30,}", r"sk-[A-Za-z0-9]{40,}", r"AIza[0-9A-Za-z_-]{35}", r"nvapi-[A-Za-z0-9_-]{40,}",

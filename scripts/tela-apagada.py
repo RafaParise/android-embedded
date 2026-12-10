@@ -50,10 +50,41 @@ class Erro(Exception):
     pass
 
 
+_A12 = {"serial": "", "quando": 0.0}
+
+
+def serial_do_a12(flags):
+    """09/12/2026: o serial do A12 (modelo SM-A125M) entre os aparelhos do adb, guardado por 60 s. Com outro celular
+    ligado (o Redmi da esposa no cabo), o `adb` sem -s ia para ELE quando a rede do A12 caía e o vigia do A12 era
+    mandado para o aparelho errado. Sem A12 no adb = '' (os comandos falham e nada vai para outro celular)."""
+    import time as _t
+    if _A12["serial"] and _t.monotonic() - _A12["quando"] < 60:
+        return _A12["serial"]
+    if os.environ.get("ANDROID_SERIAL"):
+        return os.environ["ANDROID_SERIAL"]
+    achado = ""
+    try:
+        lista = subprocess.run(["adb", "devices"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, **flags).stdout
+        for linha in lista.splitlines()[1:]:
+            partes = linha.split()
+            if len(partes) == 2 and partes[1] == "device":
+                m = subprocess.run(["adb", "-s", partes[0], "shell", "getprop ro.product.model"], capture_output=True, text=True,
+                                   timeout=10, stdin=subprocess.DEVNULL, **flags).stdout.strip()
+                if m == "SM-A125M":
+                    achado = partes[0]
+                    break
+    except (subprocess.TimeoutExpired, OSError):
+        achado = ""
+    _A12.update(serial=achado, quando=_t.monotonic())
+    return achado
+
+
 def adb(*a, timeout=30):
     # a tarefa roda com pythonw: sem isto, cada adb abriria uma janela preta na tela do Rafael
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-    return subprocess.run(["adb", *a], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **flags)
+    serial = serial_do_a12(flags)
+    alvo = ["-s", serial] if serial else ["-s", "sem-a12-no-adb"]  # sem A12: falha em vez de ir a outro aparelho
+    return subprocess.run(["adb", *alvo, *a], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, **flags)
 
 
 def shell(cmd, timeout=30):

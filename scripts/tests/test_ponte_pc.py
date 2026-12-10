@@ -779,5 +779,16 @@ def test_rede_local_so_redes_privadas_sem_tailscale(mundo):
         {"ifname": "docker0", "addr_info": [{"local": "172.17.0.1", "prefixlen": 16}]},
         {"ifname": "ppp0", "addr_info": [{"local": "8.8.8.8", "prefixlen": 32}]},
     ])
-    assert mundo.ponte.rede_local(saida) == {"redes": ["10.0.10.1/24", "10.0.20.100/24", "192.168.1.80/24"]}
-    assert mundo.ponte.rede_local("lixo") == {"redes": []}
+    assert mundo.ponte.rede_local(saida, "[]") == {"redes": ["10.0.10.1/24", "10.0.20.100/24", "192.168.1.80/24"]}
+    assert mundo.ponte.rede_local("lixo", "lixo") == {"redes": []}
+
+
+def test_rede_local_inclui_a_dmz_como_vizinha_so_pela_rota_local(mundo):
+    """10/12/2026: o A12 no hub da DMZ (10.0.10.x) e o PC na LAN (10.0.20.x): a DMZ vai como vizinha com o endereco do PC."""
+    import json as _json
+    ip = _json.dumps([{"ifname": "enp5s0", "addr_info": [{"local": "10.0.20.100", "prefixlen": 24}]}])
+    rota = _json.dumps([{"dst": "10.0.10.50", "gateway": "10.0.20.1", "dev": "enp5s0", "prefsrc": "10.0.20.100"}])
+    assert mundo.ponte.rede_local(ip, rota) == {"redes": ["10.0.20.100/24"],
+                                                "vizinhas": [{"rede": "10.0.10.0/24", "pc": "10.0.20.100"}]}
+    pela_tailscale = _json.dumps([{"dst": "10.0.10.50", "dev": "tailscale0", "prefsrc": "100.64.0.1"}])
+    assert mundo.ponte.rede_local(ip, pela_tailscale) == {"redes": ["10.0.20.100/24"]}

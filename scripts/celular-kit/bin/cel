@@ -209,9 +209,12 @@ mesma_rede_do_pc() { # 05/12/2026 (Rafael: "o modo servidor desativa assim que s
   alvo=$(CEL_LISTA="$lista" python3 -c '
 import fcntl, ipaddress, json, os, socket, struct
 try:
-    redes = [ipaddress.ip_interface(r) for r in json.load(open(os.environ["CEL_LISTA"])).get("redes", [])]
+    dados = json.load(open(os.environ["CEL_LISTA"]))
+    redes = [ipaddress.ip_interface(r) for r in dados.get("redes", [])]
+    # 10/12/2026: a DMZ do FortiGate (o PC a alcanca pela LAN, mas nao esta nela): {"rede": "10.0.10.0/24", "pc": "10.0.20.100"}
+    vizinhas = [(ipaddress.ip_network(v["rede"]), ipaddress.ip_address(v["pc"])) for v in dados.get("vizinhas", [])]
 except Exception:
-    redes = []
+    redes, vizinhas = [], []
 meus = []
 for n in os.environ.get("CEL_IFS", "eth0 wlan0 swlan0 rndis0 usb0 ncm0").split():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -222,8 +225,21 @@ for n in os.environ.get("CEL_IFS", "eth0 wlan0 swlan0 rndis0 usb0 ncm0").split()
 for r in redes:
     if any(m in r.network and m != r.ip for m in meus):
         print(r.ip)
+for rede, pc in vizinhas:
+    if any(m in rede for m in meus):
+        print("v:" + str(pc))
 ' 2>/dev/null)
-  for h in $alvo; do timeout 3 bash -c ": </dev/tcp/$h/${CEL_PC_PORTA_LOCAL:-22}" 2>/dev/null && return 0; done
+  # vizinha (DMZ): o FortiGate so deixa o PC -> DMZ (a porta 22 do PC nao responde de la). A prova e o AVAL que o PC grava
+  # aqui pelo adb a cada minuto (so com o adb do PC ligado neste celular): recente (ate 300 s) = o PC esta perto.
+  local h ts
+  for h in $alvo; do
+    case "$h" in
+      v:*) ts=$(sed -n 's/.*ts=\([0-9]*\).*/\1/p' "${CEL_AVAL:-/data/local/tmp/univo-servidor.aval}" 2>/dev/null)
+           [ -n "$ts" ] && [ $(( $(date +%s) - ts )) -le 300 ] && return 0
+           h=${h#v:} ;;
+    esac
+    timeout 3 bash -c ": </dev/tcp/$h/${CEL_PC_PORTA_LOCAL:-22}" 2>/dev/null && return 0
+  done
   return 1
 }
 pede_ao_pc() { # $1 = acao da lista fechada da ponte do PC; o token vai pela entrada padrao do curl, nunca na linha de comando

@@ -140,13 +140,16 @@ def test_espaco_folgado_tira_o_aviso_e_fica_quieto(tmp_path):
 
 
 def test_widget_sem_toque_e_com_rede_em_tempo_real():
-    """08/12/2026: o toque trocava a página e roubava os dois toques do Lawnchair; rede e sinal em tempo real."""
+    """08/12/2026: o toque trocava a página e roubava os dois toques do Lawnchair; rede e sinal em tempo real.
+    10/12/2026: a rolagem voltou (lista de páginas), ainda sem toque, e o laço só avisa a lista (não volta ao topo)."""
     p = ler(SRC / "Painel.java")
     assert "setOnClickFillInIntent" not in p
     w = ler(SRC / "PainelWidget.java")
     montar = w[w.index("static RemoteViews montar(Context c, int id) {"):]
-    montar = montar[:montar.index("}") + 1]
-    assert "Painel.pagina(" in montar and "setPendingIntentTemplate" not in montar
+    montar = montar[:montar.index("return v;")]
+    assert "setRemoteAdapter(R.id.lista" in montar and "setPendingIntentTemplate" not in montar
+    laco = w[w.index("static void iniciar("):w.index("static void parar(")]
+    assert "notifyAppWidgetViewDataChanged(ids, R.id.lista)" in laco and "updateAppWidget" not in laco
     l = ler(SRC / "Leitura.java")
     assert "TrafficStats.getTotalRxBytes()" in l and "getSignalStrength()" in l and "vpn ? 2 : 1" in l
     assert "trafego(l)" in p and "sinais(d, l)" in p
@@ -177,3 +180,12 @@ def test_manifesto_igual_ao_gerador(tmp_path):
     finally:
         sys.argv = antigo
     assert saida.read_text(encoding="utf-8") == ler(APP / "AndroidManifest.xml"), "rode: python3 apps/botoes/gerar_manifesto.py apps/botoes/AndroidManifest.xml"
+
+
+def test_laco_so_redesenha_com_a_tela_inicial_na_frente():
+    """10/12/2026 (medido no A12): com outro app na frente o laço gastava 3% de um núcleo redesenhando um widget invisível."""
+    w = ler(SRC / "PainelWidget.java")
+    laco = w[w.index("static void iniciar("):w.index("static void parar(")]
+    assert "pm.isInteractive() && telaInicialNaFrente(c)" in laco
+    f = w[w.index("static boolean telaInicialNaFrente("):]
+    assert "ACTIVITY_RESUMED" in f and "if (naFrente == null) return true;" in f and "return true;" in f

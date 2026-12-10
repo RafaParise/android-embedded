@@ -329,6 +329,11 @@ def garantir(manter_viva=False):
     cands = candidatos()
     rede = [s for s, e in lista.items() if _do_celular(s, cands)]
     cabo = tem_cabo(lista)
+    if cabo and not e_modelo_a12(cabo):
+        # 09/12/2026: OUTRO celular no cabo (o Redmi da esposa do Rafael, ligado para manutencao) era tratado como o A12:
+        # o garantir derrubava a rede do A12 e abria a ponte (20140) e o SSH/servidor (8022/20129) nele, e o tela-gesto,
+        # vendo um aparelho so, mandava o vigia do A12 para ele. Aparelho que nao e' o A12 no cabo nao conta.
+        cabo = None
     if cabo:
         for s in rede:  # cabo e rede juntos: o adb sem -s falharia; fica so o cabo
             roda(["adb", "disconnect", s])

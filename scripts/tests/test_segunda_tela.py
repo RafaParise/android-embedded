@@ -39,6 +39,8 @@ def m(tmp_path):
             return R(0, "5555")   # a porta sem fio ja aberta: o teste nao reinicia o adb do celular
         if cmd[3:] == ["shell", "getprop ro.serialno"]:
             return R(0, "SERIAL0001\n")  # 29/11/2026: o adb-remoto confere que o aparelho de rede e' o A12
+        if cmd[3:] == ["shell", "getprop ro.product.model"]:
+            return R(0, "SM-A125M\n")  # 09/12/2026: o cabo so conta se o modelo for o do A12 (Redmi no cabo nao)
         if cmd[3:5] == ["shell", "wm"] and cmd[5] == "size":   # o celular falso guarda o tamanho forcado
             if len(cmd) == 6:
                 return R(0, "Physical size: 720x1600" + ("\nOverride size: %s" % e["forcado"] if e.get("forcado") else ""))

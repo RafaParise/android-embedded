@@ -984,7 +984,11 @@ class Ponte:
             textos[chave] = texto.rstrip("\n")
         return textos
 
-    def rede_local(self, saida_ip=None):
+    # 10/12/2026 (auditoria): a DMZ do FortiGate (hub do A12, 10.0.10.x) NAO e uma rede do PC (o PC fica na LAN 10.0.20.x e no
+    # Wi-Fi): o celular no cabo da DMZ se achava "fora da rede do PC" e o modo servidor pausava a cada troca de rede.
+    DMZ_CELULAR = "10.0.10.50"
+
+    def rede_local(self, saida_ip=None, saida_rota=None):
         """05/12/2026 (Rafael: "o modo servidor desativa assim que sair da mesma rede do PC"): as redes PRIVADAS do PC
         (Wi-Fi, cabo/DMZ), como "endereco/prefixo", para o celular saber se esta na mesma rede. Sem Tailscale (100.64/10),
         sem loopback e sem a ponte do Docker. So com token (o endereco da casa nao vai a quem nao e do Rafael)."""
@@ -1009,7 +1013,28 @@ class Ponte:
                         redes.append(f"{end}/{pre}")
         except (ValueError, TypeError, AttributeError):
             pass
-        return {"redes": redes}
+        # vizinha = rede que o PC alcanca pela rota local (sem Tailscale): {"rede": a do celular, "pc": o endereco do PC
+        # que responde a ela}. O celular so conta se o PC responder no ssh nesse endereco.
+        vizinhas = []
+        if saida_rota is None:
+            try:
+                saida_rota = subprocess.run(["ip", "-j", "route", "get", self.DMZ_CELULAR], capture_output=True, text=True,
+                                            timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                saida_rota = "[]"
+        try:
+            for r in json.loads(saida_rota or "[]"):
+                dev, src = r.get("dev", ""), r.get("prefsrc", "")
+                if not src or dev == "lo" or dev.startswith(("tailscale", "docker", "br-", "veth", "virbr")):
+                    continue
+                ip = ipaddress.ip_address(src)
+                if ip.is_private and ip not in ipaddress.ip_network("100.64.0.0/10"):
+                    rede = str(ipaddress.ip_interface(f"{self.DMZ_CELULAR}/24").network)
+                    if not any(ipaddress.ip_address(self.DMZ_CELULAR) in ipaddress.ip_interface(x).network for x in redes):
+                        vizinhas.append({"rede": rede, "pc": src})
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return {"redes": redes, "vizinhas": vizinhas} if vizinhas else {"redes": redes}
 
     def kit_versao(self):
         """12 caracteres que mudam quando muda QUALQUER arquivo do kit ou o texto do instalador (o celular compara)."""

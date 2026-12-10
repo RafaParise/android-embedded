@@ -1116,6 +1116,34 @@ def test_rede_local_reconhece_a_rede_do_pc_e_confirma_pela_porta(tmp_path):
     r = roda(); assert r.returncode == 1
 
 
+def test_rede_local_conta_a_dmz_vizinha_se_o_pc_responder(tmp_path):
+    """10/12/2026: o A12 na DMZ (outra faixa) e o PC na LAN: a vizinha da ponte vale, sempre confirmada pela porta do PC."""
+    import json, socket, subprocess
+    cel = pathlib.Path(__file__).resolve().parents[1] / "celular-kit" / "bin" / "cel"
+    srv = socket.socket(); srv.bind(("127.0.0.6", 0)); srv.listen(1); porta = srv.getsockname()[1]
+    lista = tmp_path / "redes"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CEL_PC_REDES": str(lista), "CEL_IFS": "lo", "CEL_PC_PORTA_LOCAL": str(porta)}
+    def roda():
+        pr = subprocess.Popen(["/bin/bash", str(cel), "rede", "local", "--sem-atualizar"], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        out, _ = pr.communicate(timeout=30)
+        return pr.returncode, out
+    lista.write_text(json.dumps({"redes": ["192.168.77.1/24"], "vizinhas": [{"rede": "127.0.0.0/8", "pc": "127.0.0.6"}]}))
+    rc, out = roda(); assert rc == 0 and "sim" in out, out
+    lista.write_text(json.dumps({"redes": [], "vizinhas": [{"rede": "10.9.9.0/24", "pc": "127.0.0.6"}]}))  # celular fora dela
+    rc, out = roda(); assert rc == 1
+    srv.close()
+    lista.write_text(json.dumps({"redes": [], "vizinhas": [{"rede": "127.0.0.0/8", "pc": "127.0.0.6"}]}))   # PC nao responde
+    env["CEL_AVAL"] = str(tmp_path / "aval")
+    rc, out = roda(); assert rc == 1
+    # a DMZ real: o PC nao responde de la (FortiGate), mas o aval que ele grava pelo adb e recente
+    import time as _t
+    (tmp_path / "aval").write_text(f"ts={int(_t.time()) - 30} ativo=1")
+    rc, out = roda(); assert rc == 0 and "sim" in out, out
+    (tmp_path / "aval").write_text(f"ts={int(_t.time()) - 900} ativo=1")                             # aval velho: fora
+    rc, out = roda(); assert rc == 1
+
+
 def test_cabo_sem_adaptador_responde_na_hora_sem_procurar_interruptor(cel):
     """05/12/2026: o historico dos Botoes mostrou 'cabo: codigo 1' depois de ~25 s sem o adaptador plugado (sem eth0 a
     Samsung nem mostra o interruptor). Agora o cel so grava a escolha e responde na hora."""

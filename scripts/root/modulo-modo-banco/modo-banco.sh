@@ -38,8 +38,12 @@ pacote_da_linha() {
   #   resume/processo novo; a CRIACAO da tela e o 1o sinal)
   # am_proc_start (so de tela): [0,9123,10234,com.foo,top-activity,{com.foo/com.foo.Main}] -> com.foo (ANTES da 1a tela:
   # o Mercado Pago confere a acessibilidade logo ao abrir; esperar a tela aparecer chegava tarde). Processo de servico: ignora.
-  case "$1" in
-    *"{"*) case "$1" in *,activity,*|*,top-activity,*|*,pre-top-activity,*|*,next-activity,*|*,next-top-activity,*) ;; *) return 0 ;; esac ;;
+  # 10/12/2026 (auditoria): o am_proc_start de SERVICO vem SEM chaves ("[0,pid,uid,pacote,service,pacote/.InitService]") e
+  # passava como tela aberta: o e-Titulo sobe um servico a cada boot e o modo banco ficava ligado a noite toda. Agora vale
+  # o 4o campo: pacote sem "/" = am_proc_start, e so conta se o 5o campo for de tela (com ou sem chaves).
+  case "$(echo "$1" | cut -d, -f4)" in
+    */*) ;;
+    *) case "$(echo "$1" | cut -d, -f5)" in activity|top-activity|pre-top-activity|next-activity|next-top-activity) ;; *) return 0 ;; esac ;;
   esac
   echo "$1" | sed -n 's/^.*[,{]\([A-Za-z0-9_.]*\)\/.*$/\1/p'
 }
